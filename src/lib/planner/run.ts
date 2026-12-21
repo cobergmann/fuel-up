@@ -97,7 +97,8 @@ export async function runPlan(
       { placeId: req.toPlaceId, label: req.toLabel },
       req.departure,
     );
-  } catch {
+  } catch (e) {
+    console.error("route failed", e);
     return { kind: "source-down", source: "route" };
   }
   emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, withinAustria: route.withinAustria });

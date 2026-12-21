@@ -15,7 +15,9 @@ export async function GET(request: Request) {
   try {
     const suggestions = await placesProvider().suggest(q, session);
     return Response.json({ suggestions, provider: placesProvider().kind });
-  } catch {
+  } catch (e) {
+    // Google's error text (never the key) goes to the server log, for debugging.
+    console.error("places failed", e);
     return Response.json({ error: "Address search is unavailable. Try again in a few minutes." }, { status: 502 });
   }
 }
