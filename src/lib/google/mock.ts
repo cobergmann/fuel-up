@@ -26,6 +26,7 @@ export const MOCK_PLACES: MockPlace[] = [
 const ROAD_FACTOR = 1.25;
 const AVG_KMH = 95;
 const DETOUR_KMH = 45;
+const ON_ROUTE_KM = 1;
 
 function place(ref: PlaceRef): MockPlace {
   const p = MOCK_PLACES.find((x) => x.placeId === ref.placeId);
@@ -56,6 +57,8 @@ export class MockRouting implements RoutingProvider {
     const distanceKm = straight * ROAD_FACTOR;
     const durationSec = (distanceKm / AVG_KMH) * 3600;
     return {
+      origin: { placeId: a.placeId, label: a.primary, lat: a.lat, lng: a.lng },
+      destination: { placeId: b.placeId, label: b.primary, lat: b.lat, lng: b.lng },
       points,
       distanceKm,
       durationSec,
@@ -70,8 +73,9 @@ export class MockRouting implements RoutingProvider {
     const out = new Map<string, number>();
     for (const s of stations) {
       const { offKm } = projectOntoPolyline(s.position, route.points, cum);
-      // Off the line and back, on slower roads, plus time to leave and rejoin.
-      const min = offKm < 0.05 ? 0.3 : ((2 * offKm * ROAD_FACTOR) / DETOUR_KMH) * 60 + 0.5;
+      // The mock route is a straight line, so real roadside stations sit up to ~1 km off it:
+      // count those as on the route. Further out: off the line and back on slower roads.
+      const min = offKm < ON_ROUTE_KM ? 0.5 : ((2 * (offKm - ON_ROUTE_KM) * ROAD_FACTOR) / DETOUR_KMH) * 60 + 0.5;
       out.set(s.id, Math.round(min * 10) / 10);
     }
     return out;

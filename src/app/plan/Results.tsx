@@ -1,0 +1,163 @@
+"use client";
+
+import type { ReactNode } from "react";
+import type { PlanResult, PlanView } from "@/lib/planner/run";
+import { clock, euro, litres, perLitre } from "./format";
+import { TripHeader, type HeaderInfo } from "./TripHeader";
+
+type Props = { header: HeaderInfo; result: PlanResult; live: boolean; onBack: () => void; onRetry: () => void };
+
+const WORDS = ["No", "One", "Two", "Three"];
+
+function Warn({ children }: { children: ReactNode }) {
+  return (
+    <div className="mx-4 mt-3 flex items-center gap-2 rounded bg-warn px-2.5 py-2 text-[13px] font-semibold">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M12 3l10 18H2zM12 10v5M12 18v.5" /></svg>
+      {children}
+    </div>
+  );
+}
+
+function MapsButton({ href, primary }: { href: string; primary: boolean }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer"
+      className={`mx-4 mt-3 mb-4 flex h-11 items-center justify-between rounded border-[1.5px] px-3.5 text-[15px] font-semibold ${
+        primary ? "border-green bg-green text-white hover:text-white" : "border-ink bg-transparent text-ink"
+      }`}>
+      Open in Google Maps
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" /></svg>
+    </a>
+  );
+}
+
+function PlanCard({ plan, best, live }: { plan: PlanView; best: boolean; live: boolean }) {
+  return (
+    <article className={`overflow-hidden rounded-md border bg-white ${best ? "border-green ring-1 ring-green" : "border-line-strong"}`}>
+      <div className="flex items-stretch border-b border-line">
+        <div className="flex flex-1 flex-col gap-0.5 px-4 py-3">
+          <span className="field-label">{plan.tag}</span>
+          <span className={`flex items-baseline gap-1.5 ${best ? "text-green" : ""}`}>
+            <span className="font-mono text-[28px] leading-[1.1] font-semibold">{plan.saved === null ? "–" : euro(Math.max(plan.saved, 0))}</span>
+            <span className="text-[15px] font-medium">saved</span>
+          </span>
+        </div>
+        <div className="flex w-24 flex-col items-center justify-center gap-0.5 border-l border-line py-3">
+          <span className="field-label">Detour</span>
+          <span className="font-mono text-lg leading-[1.3] font-semibold">+{plan.minutesAdded} min</span>
+          <span className="text-[10px] text-muted" translate="no">{live ? "Google Maps" : "estimate"}</span>
+        </div>
+      </div>
+      {plan.stops.map((s, i) => (
+        <div key={i} className={i ? "border-t border-line" : ""}>
+          <div className="flex flex-col px-4 pt-3">
+            <span className="text-[17px] leading-[1.25] font-semibold">{s.name}</span>
+            <span className="hint">{s.address}</span>
+            <div className="mt-2.5 grid grid-cols-[1.3fr_0.8fr_1fr_1fr] font-mono text-[13px]">
+              <span><strong className="font-semibold">{perLitre(s.price)}</strong>/L</span>
+              <span>{litres(s.litres)}</span>
+              <span>{euro(s.cost)}</span>
+              <span className="text-right">at {clock(s.eta)}</span>
+            </div>
+          </div>
+          {s.mightBeClosed && s.closesAt && <Warn>Closes {clock(s.closesAt)}. Might be shut when you arrive.</Warn>}
+          {s.mayRise && <Warn>Price may rise before you get there</Warn>}
+        </div>
+      ))}
+      {plan.stops.length > 1 && <p className="hint mx-4 mt-2">Total {euro(plan.cost)} for {litres(plan.litres)}</p>}
+      <MapsButton href={plan.mapsUrl} primary={best} />
+    </article>
+  );
+}
+
+function Outcome({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="mx-5 mt-6 flex flex-col gap-3 rounded-md border border-line-strong bg-white p-4">
+      <div className="flex flex-col gap-1">
+        <strong className="text-[17px] font-semibold">{title}</strong>
+        {children && <span className="text-sm leading-[1.4] text-muted">{children}</span>}
+      </div>
+      {action}
+    </section>
+  );
+}
+
+export function Results({ header, result, live, onBack, onRetry }: Props) {
+  const retry = <button type="button" onClick={onRetry} className="btn-outline h-11">Try again</button>;
+  const change = <button type="button" onClick={onBack} className="btn-outline h-11">Change trip</button>;
+
+  let body: ReactNode;
+  switch (result.kind) {
+    case "outside-austria":
+      body = (
+        <Outcome title="Austria only, for now" action={change}>
+          The fastest route from {result.from} to {result.to} leaves Austria, so we can’t plan it yet. Trips through Germany are coming next.
+        </Outcome>
+      );
+      break;
+    case "no-stop":
+      body = (
+        <Outcome title="No stop needed">
+          You arrive with about <span className="font-mono font-semibold text-ink">{result.arriveRangeKm}</span> km of range left.
+        </Outcome>
+      );
+      break;
+    case "no-station":
+      body = (
+        <Outcome title="No priced station is open within your range"
+          action={result.nearest && <a href={result.nearest.mapsUrl} target="_blank" rel="noopener noreferrer" className="btn-outline h-11">Open in Google Maps</a>}>
+          {result.nearest
+            ? <>Refuel at the nearest one on your route: {result.nearest.name}, <span className="font-mono font-semibold text-ink">{result.nearest.km}</span> km ahead.</>
+            : "Refuel at the next station on your route."}
+        </Outcome>
+      );
+      break;
+    case "source-down":
+      body = (
+        <Outcome title={result.source === "prices" ? "Fuel prices aren’t coming through" : "Route planning is unavailable"} action={retry}>
+          Try again in a few minutes.
+        </Outcome>
+      );
+      break;
+    case "timeout":
+      body = <Outcome title="This took longer than usual" action={retry}>No plan finished within a minute. Try again.</Outcome>;
+      break;
+    case "plans": {
+      const n = result.plans.length;
+      body = (
+        <>
+          <h2 className="mx-5 mt-6 text-[28px] leading-[1.15] font-semibold">{n === 1 ? "Your best stop" : `${WORDS[n] ?? n} ways to fuel up`}</h2>
+          {result.baseline && (
+            <>
+              <p className="mx-5 mt-2 text-sm leading-[1.4]">
+                Savings against what you’d normally do: wait for the fuel warning, then stop at the next station. Here that’s{" "}
+                <strong className="font-semibold">{result.baseline.name}</strong> at about{" "}
+                <span className="font-mono font-semibold">{perLitre(result.baseline.price)}/L</span>{result.baseline.estimated && "*"}.
+              </p>
+              {result.baseline.estimated && <p className="hint mx-5 mt-1">* Estimate. This station doesn’t publish its price.</p>}
+            </>
+          )}
+          {result.departureNotice && (
+            <p className="mx-5 mt-3 rounded bg-warn px-3 py-2 text-[13px] leading-[1.4] font-medium">
+              Prices shown are as of now. Stations may raise prices only once a day, at 12:00, but may lower them at any time. Results are most reliable if you leave now.
+            </p>
+          )}
+          <div className="mx-5 mt-5 flex flex-col gap-3">
+            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} />)}
+          </div>
+          <p className="mx-5 mt-4 mb-5 text-xs leading-[1.45] text-muted">
+            Prices: E-Control, checked {clock(result.pricesCheckedAt)}. Driving times:{" "}
+            {live ? <span translate="no">Google Maps</span> : "estimated (dev mode, not Google)"}.
+          </p>
+        </>
+      );
+      break;
+    }
+  }
+
+  return (
+    <main className="flex flex-1 flex-col">
+      <TripHeader info={header} onBack={onBack} />
+      {body}
+    </main>
+  );
+}
