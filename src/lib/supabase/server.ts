@@ -1,5 +1,6 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 
 export function supabaseEnv(): { url: string; key: string } {
@@ -15,6 +16,8 @@ export function supabaseEnv(): { url: string; key: string } {
 export async function supabaseServer() {
   const { url, key } = supabaseEnv();
   const store = await cookies();
+  // supabase-js reads the clock (Date.now) while loading the session: mark this as request-time IO.
+  await io();
   return createServerClient(url, key, {
     cookies: {
       getAll: () => store.getAll(),
