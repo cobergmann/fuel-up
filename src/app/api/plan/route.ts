@@ -3,6 +3,7 @@ import { toCar, type CarRow } from "@/lib/cars";
 import { runPlan, type PlanEvent } from "@/lib/planner/run";
 import type { ArrivalLevel } from "@/lib/planner/types";
 import { loadSettings } from "@/lib/settings";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
@@ -72,6 +73,7 @@ export async function POST(request: Request) {
           routingProvider(),
           settings,
           send,
+          { reader: supabase, writer: supabaseAdmin() },
         );
         send({ type: "result", result });
       } catch (e) {

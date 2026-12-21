@@ -1,0 +1,33 @@
+name: Import OpenStreetMap stations
+
+# Monthly refresh of the station master list. Run by hand from the Actions tab
+# (Run workflow) for the first import or after a schema change.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 2 * *" # 03:17 UTC on the 2nd of each month
+
+permissions:
+  contents: read
+
+concurrency:
+  group: import-osm
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The schedule runs only once the repository variable OSM_IMPORT_SCHEDULE is "on".
+    if: github.event_name == 'workflow_dispatch' || vars.OSM_IMPORT_SCHEDULE == 'on'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/import-osm.ts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
