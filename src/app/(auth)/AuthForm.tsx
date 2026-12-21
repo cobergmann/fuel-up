@@ -23,9 +23,9 @@ export function AuthForm({ action, mode }: Props) {
       </div>
       <div className="mx-5 mt-5 flex flex-col gap-1.5">
         <label htmlFor="password" className="field-label">Password</label>
-        <input id="password" name="password" type="password" required minLength={signup ? 10 : undefined}
+        <input id="password" name="password" type="password" required minLength={signup ? 6 : undefined}
           autoComplete={signup ? "new-password" : "current-password"} className="field-input" />
-        {signup && <span className="hint">10 characters or more.</span>}
+        {signup && <span className="hint">6 characters or more.</span>}
       </div>
       <div className="mx-5 mt-4">
         <ErrorText>{state.error}</ErrorText>

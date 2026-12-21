@@ -5,7 +5,7 @@ import { supabaseServer } from "@/lib/supabase/server";
 
 export type AuthState = { error?: string; email?: string };
 
-const MIN_PASSWORD = 10;
+const MIN_PASSWORD = 6; // Matches the Supabase project setting.
 
 function readForm(form: FormData) {
   return {
