@@ -1,16 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
+  env: {
+    // Vercel sets VERCEL_ENV at build time: production, preview or development.
+    NEXT_PUBLIC_APP_ENV: process.env.VERCEL_ENV ?? "development",
   },
 };
 

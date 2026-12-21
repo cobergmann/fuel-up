@@ -6,7 +6,7 @@ import type { PlacesProvider, RoutingProvider } from "./types";
  * GOOGLE_MODE=live uses Google Routes and Places. Only the Vercel Production environment sets it.
  */
 export function googleMode(): "mock" | "live" {
-  const mode = process.env.GOOGLE_MODE ?? (process.env.VERCEL_ENV === "production" ? "live" : "mock");
+  const mode = process.env.GOOGLE_MODE ?? (process.env.NEXT_PUBLIC_APP_ENV === "production" ? "live" : "mock");
   return mode === "live" ? "live" : "mock";
 }
 
