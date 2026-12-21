@@ -101,6 +101,16 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
         </Outcome>
       );
       break;
+    case "no-saving":
+      body = (
+        <Outcome title="No stop worth a detour">
+          No station on your way saves you €1 or more. Stop as usual once the fuel warning comes on. Here that’s{" "}
+          <strong className="font-semibold text-ink">{result.baseline.name}</strong> at about{" "}
+          <span className="font-mono font-semibold text-ink">{perLitre(result.baseline.price)}/L</span>
+          {result.baseline.estimated && " (estimated: it doesn’t publish its price)"}.
+        </Outcome>
+      );
+      break;
     case "no-station":
       body = (
         <Outcome title="No priced station is open within your range"

@@ -195,12 +195,15 @@ function summarise(stops: Baseline["stops"]): Baseline {
 
 /**
  * Builds the 2–3 plans: one per detour limit, deduplicated, and drops any plan that
- * saves less than the minimum gap more than a plan with fewer added minutes.
+ * saves less than the minimum gap more than a plan with fewer added minutes. The baseline
+ * counts as a plan with no added minutes, so a plan must save at least the gap against it.
+ * `noSaving` is true when plans existed but none saved enough against the baseline.
  */
-export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure } {
+export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure; noSaving?: boolean } {
   const results = input.settings.detourLimitsMin.map((limit) => greedyPlan(input, limit));
   const plans: Plan[] = [];
   let failure: PlanFailure | undefined;
+  let droppedByBaseline = false;
 
   for (const r of results) {
     if ("kind" in r) {
@@ -211,6 +214,10 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
     const key = r.stops.map((s) => `${s.station.id}:${s.litres}`).join("|");
     if (plans.some((p) => p.stops.map((s) => `${s.station.id}:${s.litres}`).join("|") === key)) continue;
     r.saved = base ? round(r.litres * base.price - r.cost, 2) : null;
+    if (r.saved !== null && r.saved < input.settings.minPlanGapEur) {
+      droppedByBaseline = true;
+      continue;
+    }
     plans.push(r);
   }
 
@@ -222,7 +229,8 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
     );
     if (!beaten) kept.push(p);
   }
-  return { plans: kept, failure: kept.length ? undefined : failure };
+  if (kept.length) return { plans: kept };
+  return droppedByBaseline ? { plans: [], noSaving: true } : { plans: [], failure };
 }
 
 export function round(n: number, digits: number): number {

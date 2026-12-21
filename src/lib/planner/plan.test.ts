@@ -106,6 +106,15 @@ describe("baseline and plan selection", () => {
     expect(plans[0].saved).toBeCloseTo(3.6);
   });
 
+  it("drops plans that save under €1 against the baseline", () => {
+    const i = input({ candidates: [station("A", 30, 1.62), station("B", 45, 1.6, 0.5), station("D", 250, 1.7)] });
+    const b = baseline(i, [{ id: "A", name: "A", routeKm: 30, price: 1.62, estimated: false }]);
+    const r = buildPlans(i, b);
+    expect(r.plans).toHaveLength(0);
+    expect(r.noSaving).toBe(true);
+    expect(r.failure).toBeUndefined();
+  });
+
   it("no stop needed when range covers trip and reserve", () => {
     expect(noStopNeeded(input({ rangeNowKm: 360 }))).toBe(true);
     expect(noStopNeeded(input({ rangeNowKm: 340 }))).toBe(false);

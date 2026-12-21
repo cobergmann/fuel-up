@@ -61,6 +61,7 @@ export type PlanView = {
 export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number };
 
 export type PlanResult =
+  | { kind: "no-saving"; trip: TripView; baseline: { name: string; price: number; estimated: boolean } }
   | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: { name: string; price: number; estimated: boolean } | null; pricesCheckedAt: string; departureNotice: boolean }
   | { kind: "no-stop"; trip: TripView; arriveRangeKm: number }
   | { kind: "outside-austria"; from: string; to: string }
@@ -263,7 +264,10 @@ export async function runPlan(
   const base = computeBaseline(input, baselineStations);
 
   // 7. Plans.
-  const { plans, failure } = buildPlans(input, base);
+  const { plans, failure, noSaving } = buildPlans(input, base);
+  if (noSaving && base) {
+    return { kind: "no-saving", trip, baseline: { name: base.stops[0].station.name, price: base.price, estimated: base.estimated } };
+  }
   if (!plans.length) {
     const atKm = failure?.atKm ?? 0;
     const next = [...candidates].filter((s) => s.detourMin < settings.onRouteDetourMin && s.routeKm >= atKm).sort((a, b) => a.routeKm - b.routeKm)[0];
