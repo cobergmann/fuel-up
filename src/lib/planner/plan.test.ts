@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_SETTINGS } from "../settings";
+import { baseline, buildPlans, greedyPlan, noStopNeeded } from "./plan";
+import { noonBetween, viennaTime } from "./time";
+import type { Candidate, PlanInput } from "./types";
+
+const alwaysOpen = () => ({ open: true, closesAt: null });
+
+function station(id: string, routeKm: number, price: number | null, detourMin = 0, extra: Partial<Candidate> = {}): Candidate {
+  return { id, name: id, address: "", lat: 0, lng: 0, routeKm, detourMin, price, motorway: false, opening: alwaysOpen, ...extra };
+}
+
+function input(over: Partial<PlanInput> = {}): PlanInput {
+  return {
+    routeKm: 300,
+    secondsAtKm: (km) => (km / 100) * 3600, // 100 km/h
+    departure: new Date("2026-12-21T08:00:00Z"),
+    priceLookup: new Date("2026-12-21T08:00:00Z"),
+    car: { tankL: 48, consumption: 7.2 },
+    rangeNowKm: 100,
+    arrival: "none",
+    candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0.5), station("C", 200, 1.55, 3), station("D", 250, 1.7)],
+    settings: DEFAULT_SETTINGS,
+    ...over,
+  };
+}
+
+describe("greedyPlan", () => {
+  it("on-route plan fills once at the cheapest reachable station", () => {
+    const p = greedyPlan(input(), 1);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([["B", 18]]);
+    expect(p.cost).toBeCloseTo(28.8);
+  });
+
+  it("buys just enough to reach a cheaper station ahead", () => {
+    const p = greedyPlan(input(), 5);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([
+      ["B", 10.8],
+      ["C", 7.2],
+    ]);
+  });
+
+  it("reports no station when nothing priced is in range", () => {
+    const p = greedyPlan(input({ candidates: [station("far", 200, 1.5)] }), 5);
+    expect(p).toEqual({ kind: "no-station", atKm: 0 });
+  });
+
+  it("never uses a station closed at arrival", () => {
+    const closed = () => ({ open: false, closesAt: null });
+    const p = greedyPlan(input({ candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0, { opening: closed })] }), 5);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops[0].station.id).toBe("A");
+  });
+
+  it("warns when the station closes within 30 minutes of arrival", () => {
+    const eta = new Date("2026-12-21T08:27:00Z"); // 45 km at 100 km/h
+    const opening = () => ({ open: true, closesAt: new Date(eta.getTime() + 20 * 60_000) });
+    const p = greedyPlan(input({ candidates: [station("B", 45, 1.6, 0, { opening })] }), 5);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops[0].mightBeClosed).toBe(true);
+  });
+});
+
+describe("baseline and plan selection", () => {
+  it("baseline stops at the first station after the warning and fills up", () => {
+    const i = input();
+    const b = baseline(i, [
+      { id: "A", name: "A", routeKm: 30, price: 1.8, estimated: false },
+      { id: "D", name: "D", routeKm: 250, price: 1.7, estimated: false },
+    ]);
+    expect(b?.stops.map((s) => [s.station.id, s.litres])).toEqual([["A", 43]]);
+    expect(b?.price).toBe(1.8);
+  });
+
+  it("drops a plan that saves under €1 more than a faster plan", () => {
+    const i = input();
+    const b = baseline(i, [{ id: "A", name: "A", routeKm: 30, price: 1.8, estimated: false }]);
+    const { plans } = buildPlans(i, b);
+    expect(plans).toHaveLength(1);
+    expect(plans[0].saved).toBeCloseTo(3.6);
+  });
+
+  it("no stop needed when range covers trip and reserve", () => {
+    expect(noStopNeeded(input({ rangeNowKm: 360 }))).toBe(true);
+    expect(noStopNeeded(input({ rangeNowKm: 340 }))).toBe(false);
+  });
+});
+
+describe("12:00 price rule", () => {
+  it("flags arrivals after the next Vienna noon", () => {
+    const lookup = viennaTime(2026, 11, 21, 11, 0);
+    expect(noonBetween(lookup, viennaTime(2026, 11, 21, 12, 20))).toBe(true);
+    expect(noonBetween(lookup, viennaTime(2026, 11, 21, 11, 50))).toBe(false);
+    expect(noonBetween(viennaTime(2026, 11, 21, 12, 5), viennaTime(2026, 11, 21, 18, 0))).toBe(false);
+  });
+});
