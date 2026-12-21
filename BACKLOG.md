@@ -15,4 +15,3 @@ Items agreed as out of scope for the MVP, in rough priority order.
 ## Data
 
 - **Station closures between imports.** Recommendations already come only from E-Control's live list. If closed stations still show up there, check `last_seen` dates and E-Control's `open` flag before adding any paid check (Google Places content may not be stored in our own dataset under Google's terms).
-- **Service areas split over several outline ways.** The import skips OpenStreetMap relations whose outer ring is made of more than one way, so a few service areas may be missing and their stations not flagged as motorway.
