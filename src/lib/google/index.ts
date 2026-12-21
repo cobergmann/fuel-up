@@ -1,9 +1,11 @@
+import { GooglePlaces, GoogleRouting } from "./live";
 import { MockPlaces, MockRouting } from "./mock";
 import type { PlacesProvider, RoutingProvider } from "./types";
 
 /**
  * GOOGLE_MODE=mock (default outside production) uses the mock providers: no Google calls.
- * GOOGLE_MODE=live uses Google Routes and Places. Only the Vercel Production environment sets it.
+ * GOOGLE_MODE=live uses Google Routes and Places with GOOGLE_MAPS_API_KEY. Production is live
+ * unless GOOGLE_MODE says otherwise; a preview is live only if its GOOGLE_MODE is set to live.
  */
 export function googleMode(): "mock" | "live" {
   const mode = process.env.GOOGLE_MODE ?? (process.env.VERCEL_ENV === "production" ? "live" : "mock");
@@ -11,13 +13,11 @@ export function googleMode(): "mock" | "live" {
 }
 
 export function routingProvider(): RoutingProvider {
-  if (googleMode() === "live") throw new Error("Live Google routing is not implemented yet");
-  return new MockRouting();
+  return googleMode() === "live" ? new GoogleRouting() : new MockRouting();
 }
 
 export function placesProvider(): PlacesProvider {
-  if (googleMode() === "live") throw new Error("Live Google places is not implemented yet");
-  return new MockPlaces();
+  return googleMode() === "live" ? new GooglePlaces() : new MockPlaces();
 }
 
 export type * from "./types";

@@ -12,8 +12,6 @@ import type { ArrivalLevel, BaselineStation, Candidate, Plan, PlanInput } from "
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
 const MAX_OFF_ROUTE_KM = 3;
-/** OpenStreetMap-only stations further off the line than this cannot be "on the route". */
-const OSM_ON_ROUTE_KM = 1;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
 const NEARBY_PRICED = 5;
 const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map((day) => ({ day, from: "00:00", to: "24:00" }));
@@ -21,6 +19,9 @@ const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].m
 export type TripRequest = {
   fromPlaceId: string;
   toPlaceId: string;
+  /** The suggestion text the user picked, for display. */
+  fromLabel?: string;
+  toLabel?: string;
   departure: Date;
   rangeKm: number;
   arrival: ArrivalLevel;
@@ -91,8 +92,13 @@ export async function runPlan(
   // 1. Route.
   let route;
   try {
-    route = await routing.computeRoute({ placeId: req.fromPlaceId }, { placeId: req.toPlaceId }, req.departure);
-  } catch {
+    route = await routing.computeRoute(
+      { placeId: req.fromPlaceId, label: req.fromLabel },
+      { placeId: req.toPlaceId, label: req.toLabel },
+      req.departure,
+    );
+  } catch (e) {
+    console.error("route failed", e);
     return { kind: "source-down", source: "route" };
   }
   emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, withinAustria: route.withinAustria });
@@ -184,9 +190,11 @@ export async function runPlan(
   };
   const near = [...found.values()]
     .map(project)
-    .filter((x) => x.offKm <= MAX_OFF_ROUTE_KM && x.routeKm < route.distanceKm);
+    // Unpriced stations only count for the baseline, which uses stations on the route; measuring
+    // detours to the others would cost Route Matrix elements for nothing.
+    .filter((x) => x.offKm <= (x.s.price !== null ? MAX_OFF_ROUTE_KM : routing.onRouteSlackKm) && x.routeKm < route.distanceKm);
   // OpenStreetMap-only stations matter only if they could be "on the route" for the baseline.
-  const osmNear = osmOnly.map(project).filter((x) => x.offKm <= OSM_ON_ROUTE_KM && x.routeKm < route.distanceKm);
+  const osmNear = osmOnly.map(project).filter((x) => x.offKm <= routing.onRouteSlackKm && x.routeKm < route.distanceKm);
 
   // 5. Detours.
   emit({ type: "detours", stations: near.length + osmNear.length });
@@ -200,7 +208,8 @@ export async function runPlan(
       ],
       req.departure,
     );
-  } catch {
+  } catch (e) {
+    console.error("detours failed", e);
     return { kind: "source-down", source: "route" };
   }
   if (deadline.aborted) return { kind: "timeout" };
