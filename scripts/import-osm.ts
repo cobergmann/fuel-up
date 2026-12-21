@@ -18,7 +18,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { mutualNearest } from "../src/lib/stations/match";
 
-const OVERPASS = process.env.OVERPASS_URL ?? "https://overpass-api.de/api/interpreter";
+// Public Overpass servers, tried in turn: the main one is often at capacity.
+const OVERPASS = process.env.OVERPASS_URL
+  ? [process.env.OVERPASS_URL]
+  : ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
 const AREA = 'area["ISO3166-1"="AT"][admin_level=2]->.at;';
 const KEEP_IF_ECONTROL_DAYS = 90;
 const BATCH = 500;
@@ -43,16 +46,28 @@ if (!url || !key) {
 const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
 async function overpass(query: string): Promise<OsmElement[]> {
-  for (let attempt = 1; ; attempt++) {
-    const res = await fetch(OVERPASS, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "fuel-up-station-import/1.0" },
-      body: new URLSearchParams({ data: query }),
-    });
-    if (res.ok) return ((await res.json()) as { elements: OsmElement[] }).elements;
-    if (attempt >= 4) throw new Error(`Overpass ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    await new Promise((r) => setTimeout(r, 30_000 * attempt));
+  const errors: string[] = [];
+  for (let round = 1; round <= 3; round++) {
+    for (const server of OVERPASS) {
+      try {
+        const res = await fetch(server, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "fuel-up-station-import/1.0" },
+          body: new URLSearchParams({ data: query }),
+          signal: AbortSignal.timeout(330_000),
+        });
+        if (res.ok) {
+          console.log(`Overpass: ${server}`);
+          return ((await res.json()) as { elements: OsmElement[] }).elements;
+        }
+        errors.push(`${server} ${res.status}`);
+      } catch (e) {
+        errors.push(`${server} ${(e as Error).message}`);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 30_000 * round));
   }
+  throw new Error(`Overpass failed: ${errors.join("; ")}`);
 }
 
 /** Every row of a table, paged past Supabase's 1000-row limit. */
