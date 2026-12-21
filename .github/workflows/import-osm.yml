@@ -47,8 +47,12 @@ jobs:
           sudo apt-get install -y -qq osmium-tool
           curl -fsSL --retry 5 --retry-delay 60 -o austria.osm.pbf https://download.geofabrik.de/europe/austria-latest.osm.pbf
           ls -lh austria.osm.pbf
+          # Austria's own boundary from the same data: the extract reaches slightly over the border.
+          osmium tags-filter austria.osm.pbf r/admin_level=2 -o level2.osm.pbf
+          osmium tags-filter level2.osm.pbf r/ISO3166-1=AT -o boundary.osm.pbf
           osmium tags-filter austria.osm.pbf nwr/amenity=fuel nwr/highway=services -o filtered.osm.pbf
-          osmium export filtered.osm.pbf -f geojsonseq --add-unique-id=type_id -o features.geojsonseq
+          osmium extract -p boundary.osm.pbf -s complete_ways filtered.osm.pbf -o inside.osm.pbf
+          osmium export inside.osm.pbf -f geojsonseq --add-unique-id=type_id -o features.geojsonseq
           wc -l features.geojsonseq
       - run: npx tsx scripts/import-osm.ts features.geojsonseq
         env:

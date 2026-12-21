@@ -27,6 +27,9 @@ type Feature = {
   geometry?: { type: string; coordinates: unknown } | null;
 };
 
+/** Generous: the exact cut is done by osmium; this only catches a wrong one. */
+const SAFETY_KM = 5;
+
 const KINDS: Record<string, string> = { n: "node", w: "way", r: "relation" };
 
 /**
@@ -81,8 +84,9 @@ const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : nul
 const isArea = (g: Feature["geometry"]) => g?.type === "Polygon" || g?.type === "MultiPolygon";
 
 /**
- * Parses the GeoJSON sequence. Keeps objects in Austria only: the Geofabrik extract reaches
- * slightly over the border. An object exported twice (as a line and as an area) counts once,
+ * Parses the GeoJSON sequence. The workflow already cuts the data to Austria's OpenStreetMap
+ * boundary; anything more than 5 km outside the coarse border check is dropped as a safety net
+ * against a wrong cut. An object exported twice (as a line and as an area) counts once,
  * preferring the area.
  */
 export function parseOsmFeatures(input: string): { stations: OsmStation[]; serviceAreas: OsmServiceArea[] } {
@@ -99,7 +103,7 @@ export function parseOsmFeatures(input: string): { stations: OsmStation[]; servi
 
     if (tags.amenity === "fuel") {
       const p = position(f.geometry);
-      if (!p || !inAustria(p, 0.5)) continue;
+      if (!p || !inAustria(p, SAFETY_KM)) continue;
       const area = isArea(f.geometry);
       if (stations.get(sourceId)?.area && !area) continue;
       stations.set(sourceId, {
@@ -110,7 +114,7 @@ export function parseOsmFeatures(input: string): { stations: OsmStation[]; servi
     if (tags.highway === "services") {
       const geojson = outline(f.geometry);
       const p = position(f.geometry);
-      if (!geojson || !p || !inAustria(p, 0.5)) continue;
+      if (!geojson || !p || !inAustria(p, SAFETY_KM)) continue;
       const area = isArea(f.geometry);
       if (areas.get(sourceId)?.area && !area) continue;
       areas.set(sourceId, { area, a: { sourceId, name: text(tags.name), geojson } });
