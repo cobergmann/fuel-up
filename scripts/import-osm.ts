@@ -6,7 +6,8 @@
  * .github/workflows/import-osm.yml, which runs it monthly):
  *   osmium tags-filter austria-latest.osm.pbf nwr/amenity=fuel nwr/highway=services -o filtered.osm.pbf
  *   osmium export filtered.osm.pbf -f geojsonseq --add-unique-id=type_id -o features.geojsonseq
- * Run: SUPABASE_URL=... SUPABASE_SECRET_KEY=... npx tsx scripts/import-osm.ts features.geojsonseq
+ * plus Austria's boundary (the ISO3166-1=AT relation) exported the same way as boundary.geojsonseq.
+ * Run: SUPABASE_URL=... SUPABASE_SECRET_KEY=... npx tsx scripts/import-osm.ts features.geojsonseq boundary.geojsonseq
  *
  * What it does:
  * 1. Replaces the service areas (highway=services) from their OpenStreetMap outlines.
@@ -21,7 +22,7 @@
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { mutualNearest } from "../src/lib/stations/match";
-import { parseOsmFeatures } from "../src/lib/stations/osm";
+import { parseBoundary, parseOsmFeatures } from "../src/lib/stations/osm";
 
 const KEEP_IF_ECONTROL_DAYS = 90;
 const BATCH = 500;
@@ -56,9 +57,10 @@ function check(error: { message: string } | null, what: string) {
 }
 
 async function main() {
-  const file = process.argv[2];
-  if (!file) throw new Error("Usage: npx tsx scripts/import-osm.ts <features.geojsonseq>");
-  const { stations: osm, serviceAreas } = parseOsmFeatures(readFileSync(file, "utf8"));
+  const [file, boundaryFile] = process.argv.slice(2);
+  if (!file || !boundaryFile) throw new Error("Usage: npx tsx scripts/import-osm.ts <features.geojsonseq> <boundary.geojsonseq>");
+  const boundary = parseBoundary(readFileSync(boundaryFile, "utf8"));
+  const { stations: osm, serviceAreas } = parseOsmFeatures(readFileSync(file, "utf8"), boundary);
   console.log(`OpenStreetMap fuel stations: ${osm.length}, service areas: ${serviceAreas.length}`);
   if (osm.length < 1000) throw new Error("Fewer than 1000 stations for Austria: the extract looks incomplete. Nothing changed.");
 

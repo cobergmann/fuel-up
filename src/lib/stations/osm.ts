@@ -3,7 +3,6 @@
  * Geofabrik Austria extract (GeoJSON sequence, one feature per line). Used by
  * scripts/import-osm.ts. Map data © OpenStreetMap contributors, ODbL.
  */
-import { inAustria } from "../austria";
 
 export type OsmStation = {
   /** "node/123", "way/123" or "relation/123", as OpenStreetMap names the object. */
@@ -26,9 +25,6 @@ type Feature = {
   properties?: Record<string, unknown>;
   geometry?: { type: string; coordinates: unknown } | null;
 };
-
-/** Generous: the exact cut is done by osmium; this only catches a wrong one. */
-const SAFETY_KM = 5;
 
 const KINDS: Record<string, string> = { n: "node", w: "way", r: "relation" };
 
@@ -80,16 +76,46 @@ function outline(g: NonNullable<Feature["geometry"]>): OsmServiceArea["geojson"]
   return null;
 }
 
+/** Austria's outline: every ring of the boundary relation's multipolygon. */
+export type Boundary = Pos[][];
+
+/** Reads Austria's boundary (osmium export of the ISO3166-1=AT relation, polygons only). */
+export function parseBoundary(input: string): Boundary {
+  const rings: Boundary = [];
+  for (const raw of input.split("\n")) {
+    const line = raw.replace(/^\x1e/, "").trim();
+    if (!line) continue;
+    const f = JSON.parse(line) as Feature;
+    if (f.properties?.["ISO3166-1"] !== "AT" || !f.geometry) continue;
+    if (f.geometry.type === "Polygon") rings.push(...(f.geometry.coordinates as Pos[][]));
+    if (f.geometry.type === "MultiPolygon") for (const poly of f.geometry.coordinates as Pos[][][]) rings.push(...poly);
+  }
+  if (!rings.length) throw new Error("Austria's boundary is not in the boundary file");
+  return rings;
+}
+
+/** Even-odd test over all rings, so holes (enclaves) count as outside. */
+export function insideBoundary(p: { lat: number; lng: number }, rings: Boundary): boolean {
+  let inside = false;
+  for (const ring of rings) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > p.lat !== yj > p.lat && p.lng < ((xj - xi) * (p.lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
 const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const isArea = (g: Feature["geometry"]) => g?.type === "Polygon" || g?.type === "MultiPolygon";
 
 /**
- * Parses the GeoJSON sequence. The workflow already cuts the data to Austria's OpenStreetMap
- * boundary; anything more than 5 km outside the coarse border check is dropped as a safety net
- * against a wrong cut. An object exported twice (as a line and as an area) counts once,
- * preferring the area.
+ * Parses the GeoJSON sequence. Keeps objects inside Austria's OpenStreetMap boundary: the
+ * Geofabrik extract reaches slightly over the border. An object exported twice (as a line
+ * and as an area) counts once, preferring the area.
  */
-export function parseOsmFeatures(input: string): { stations: OsmStation[]; serviceAreas: OsmServiceArea[] } {
+export function parseOsmFeatures(input: string, boundary: Boundary): { stations: OsmStation[]; serviceAreas: OsmServiceArea[] } {
   const stations = new Map<string, { s: OsmStation; area: boolean }>();
   const areas = new Map<string, { a: OsmServiceArea; area: boolean }>();
 
@@ -103,7 +129,7 @@ export function parseOsmFeatures(input: string): { stations: OsmStation[]; servi
 
     if (tags.amenity === "fuel") {
       const p = position(f.geometry);
-      if (!p || !inAustria(p, SAFETY_KM)) continue;
+      if (!p || !insideBoundary(p, boundary)) continue;
       const area = isArea(f.geometry);
       if (stations.get(sourceId)?.area && !area) continue;
       stations.set(sourceId, {
@@ -114,7 +140,7 @@ export function parseOsmFeatures(input: string): { stations: OsmStation[]; servi
     if (tags.highway === "services") {
       const geojson = outline(f.geometry);
       const p = position(f.geometry);
-      if (!geojson || !p || !inAustria(p, SAFETY_KM)) continue;
+      if (!geojson || !p || !insideBoundary(p, boundary)) continue;
       const area = isArea(f.geometry);
       if (areas.get(sourceId)?.area && !area) continue;
       areas.set(sourceId, { area, a: { sourceId, name: text(tags.name), geojson } });
