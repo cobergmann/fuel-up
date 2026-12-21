@@ -26,7 +26,7 @@ npm test
 
 Stops are only ever recommended from E-Control's live answer at planning time, so a recommended station is one E-Control lists right then. The master list (OpenStreetMap plus every E-Control station seen) adds the motorway flag, opening hours where E-Control has none, and the on-route stations E-Control does not return, for the baseline only.
 
-The import runs from the **Import OpenStreetMap stations** GitHub Action. `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are secrets of the GitHub environments `dev` and `prod`. Run it by hand from the Actions tab and pick the environment. The monthly schedule always imports into `prod`, and runs only when the repository variable `OSM_IMPORT_SCHEDULE` is `on`.
+The import runs from the **Import OpenStreetMap stations** GitHub Action. It downloads Geofabrik's Austria extract and filters it with osmium. `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are secrets of the GitHub environments `dev` and `prod`. Run it by hand from the Actions tab and pick the environment. The monthly schedule always imports into `prod`, and runs only when the repository variable `OSM_IMPORT_SCHEDULE` is `on`.
 
 `SUPABASE_SECRET_KEY` in Vercel is optional. Without it, trips still read the master list but don't save new E-Control stations to it.
 

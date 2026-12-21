@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - scripts/import-osm.ts
+      - src/lib/stations/osm.ts
       - .github/workflows/import-osm.yml
       - supabase/migrations/**
   workflow_dispatch:
@@ -40,7 +41,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx tsx scripts/import-osm.ts
+      - name: Download and filter OpenStreetMap data for Austria (Geofabrik)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          curl -fsSL --retry 5 --retry-delay 60 -o austria.osm.pbf https://download.geofabrik.de/europe/austria-latest.osm.pbf
+          ls -lh austria.osm.pbf
+          osmium tags-filter austria.osm.pbf nwr/amenity=fuel nwr/highway=services -o filtered.osm.pbf
+          osmium export filtered.osm.pbf -f geojsonseq --add-unique-id=type_id -o features.geojsonseq
+          wc -l features.geojsonseq
+      - run: npx tsx scripts/import-osm.ts features.geojsonseq
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

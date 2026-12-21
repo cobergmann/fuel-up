@@ -2,8 +2,11 @@
  * Monthly import of Austria's fuel stations and motorway service areas from OpenStreetMap
  * into the station master list (supabase/migrations/0003_stations.sql).
  *
- * Run: SUPABASE_URL=... SUPABASE_SECRET_KEY=... npx tsx scripts/import-osm.ts
- * In CI it runs from .github/workflows/import-osm.yml.
+ * Input: the Geofabrik Austria extract, filtered and exported by osmium (see
+ * .github/workflows/import-osm.yml, which runs it monthly):
+ *   osmium tags-filter austria-latest.osm.pbf nwr/amenity=fuel nwr/highway=services -o filtered.osm.pbf
+ *   osmium export filtered.osm.pbf -f geojsonseq --add-unique-id=type_id -o features.geojsonseq
+ * Run: SUPABASE_URL=... SUPABASE_SECRET_KEY=... npx tsx scripts/import-osm.ts features.geojsonseq
  *
  * What it does:
  * 1. Replaces the service areas (highway=services) from their OpenStreetMap outlines.
@@ -15,27 +18,13 @@
  *
  * Map data © OpenStreetMap contributors, ODbL.
  */
+import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { mutualNearest } from "../src/lib/stations/match";
+import { parseOsmFeatures } from "../src/lib/stations/osm";
 
-// Public Overpass servers, tried in turn: the main one is often at capacity.
-const OVERPASS = process.env.OVERPASS_URL
-  ? [process.env.OVERPASS_URL]
-  : ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
-const AREA = 'area["ISO3166-1"="AT"][admin_level=2]->.at;';
 const KEEP_IF_ECONTROL_DAYS = 90;
 const BATCH = 500;
-
-type OsmElement = {
-  type: "node" | "way" | "relation";
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  tags?: Record<string, string>;
-  geometry?: { lat: number; lon: number }[];
-  members?: { type: string; role: string; geometry?: { lat: number; lon: number }[] }[];
-};
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SECRET_KEY;
@@ -44,31 +33,6 @@ if (!url || !key) {
   process.exit(1);
 }
 const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-
-async function overpass(query: string): Promise<OsmElement[]> {
-  const errors: string[] = [];
-  for (let round = 1; round <= 3; round++) {
-    for (const server of OVERPASS) {
-      try {
-        const res = await fetch(server, {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "fuel-up-station-import/1.0" },
-          body: new URLSearchParams({ data: query }),
-          signal: AbortSignal.timeout(330_000),
-        });
-        if (res.ok) {
-          console.log(`Overpass: ${server}`);
-          return ((await res.json()) as { elements: OsmElement[] }).elements;
-        }
-        errors.push(`${server} ${res.status}`);
-      } catch (e) {
-        errors.push(`${server} ${(e as Error).message}`);
-      }
-    }
-    await new Promise((r) => setTimeout(r, 30_000 * round));
-  }
-  throw new Error(`Overpass failed: ${errors.join("; ")}`);
-}
 
 /** Every row of a table, paged past Supabase's 1000-row limit. */
 async function all<T>(table: string, columns: string, orderBy: string[]): Promise<T[]> {
@@ -91,47 +55,20 @@ function check(error: { message: string } | null, what: string) {
   if (error) throw new Error(`${what}: ${error.message}`);
 }
 
-const ring = (g: { lat: number; lon: number }[]) => g.map((p) => [p.lon, p.lat]);
-const closed = (g?: { lat: number; lon: number }[]) =>
-  !!g && g.length >= 4 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
-
-/** A service area outline as a GeoJSON MultiPolygon; null if it has no closed outline. */
-function serviceAreaGeoJson(e: OsmElement) {
-  if (e.type === "way") return closed(e.geometry) ? { type: "MultiPolygon", coordinates: [[ring(e.geometry!)]] } : null;
-  // Relations: each closed outer way is one polygon. Outers split over several ways are skipped.
-  const outers = (e.members ?? []).filter((m) => m.type === "way" && m.role === "outer" && closed(m.geometry));
-  return outers.length ? { type: "MultiPolygon", coordinates: outers.map((m) => [ring(m.geometry!)]) } : null;
-}
-
 async function main() {
+  const file = process.argv[2];
+  if (!file) throw new Error("Usage: npx tsx scripts/import-osm.ts <features.geojsonseq>");
+  const { stations: osm, serviceAreas } = parseOsmFeatures(readFileSync(file, "utf8"));
+  console.log(`OpenStreetMap fuel stations: ${osm.length}, service areas: ${serviceAreas.length}`);
+  if (osm.length < 1000) throw new Error("Fewer than 1000 stations for Austria: the extract looks incomplete. Nothing changed.");
+
   // 1. Service areas.
-  const areas = await overpass(`[out:json][timeout:300];${AREA}(way["highway"="services"](area.at);relation["highway"="services"](area.at););out geom;`);
-  let areaCount = 0;
-  for (const e of areas) {
-    const geo = serviceAreaGeoJson(e);
-    if (!geo) continue;
-    const { error } = await db.rpc("upsert_service_area", { p_osm_id: `${e.type}/${e.id}`, p_name: e.tags?.name ?? null, p_geojson: geo });
-    check(error, `service area ${e.type}/${e.id}`);
-    areaCount++;
+  for (const a of serviceAreas) {
+    const { error } = await db.rpc("upsert_service_area", { p_osm_id: a.sourceId, p_name: a.name, p_geojson: a.geojson });
+    check(error, `service area ${a.sourceId}`);
   }
-  console.log(`service areas: ${areaCount} of ${areas.length}`);
 
   // 2. Stations.
-  const fuel = await overpass(`[out:json][timeout:300];${AREA}nwr["amenity"="fuel"](area.at);out center tags;`);
-  const osm = fuel
-    .map((e) => ({ e, lat: e.lat ?? e.center?.lat, lng: e.lon ?? e.center?.lon }))
-    .filter((x): x is { e: OsmElement; lat: number; lng: number } => x.lat !== undefined && x.lng !== undefined)
-    .map(({ e, lat, lng }) => ({
-      sourceId: `${e.type}/${e.id}`,
-      name: e.tags?.name ?? e.tags?.brand ?? null,
-      brand: e.tags?.brand ?? null,
-      openingHours: e.tags?.opening_hours ?? null,
-      lat,
-      lng,
-    }));
-  console.log(`OpenStreetMap fuel stations: ${osm.length}`);
-  if (osm.length < 1000) throw new Error("Fewer than 1000 stations for Austria: the Overpass answer looks incomplete. Nothing changed.");
-
   const sources = await all<{ source: string; source_id: string; station_id: string; last_seen: string }>(
     "station_sources",
     "source, source_id, station_id, last_seen",
