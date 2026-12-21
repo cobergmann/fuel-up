@@ -208,7 +208,8 @@ export async function runPlan(
       ],
       req.departure,
     );
-  } catch {
+  } catch (e) {
+    console.error("detours failed", e);
     return { kind: "source-down", source: "route" };
   }
   if (deadline.aborted) return { kind: "timeout" };
