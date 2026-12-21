@@ -21,7 +21,7 @@ describe("mock Google providers", () => {
       r,
       [
         { id: "on", position: r.points[50], routeKm: 50 },
-        { id: "off", position: { lat: r.points[50].lat + 0.02, lng: r.points[50].lng }, routeKm: 50 },
+        { id: "off", position: { lat: r.points[50].lat + 0.03, lng: r.points[50].lng }, routeKm: 50 },
       ],
       new Date(),
     );

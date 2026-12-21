@@ -5,7 +5,11 @@ export type PlaceRef = { placeId: string };
 
 export type Suggestion = { placeId: string; primary: string; secondary: string };
 
+export type Endpoint = { placeId: string; label: string; lat: number; lng: number };
+
 export type Route = {
+  origin: Endpoint;
+  destination: Endpoint;
   /** Route geometry, for calculation only; never shown. */
   points: LatLng[];
   distanceKm: number;

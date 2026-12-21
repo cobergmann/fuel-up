@@ -1,0 +1,21 @@
+import { placesProvider } from "@/lib/google";
+import { supabaseServer } from "@/lib/supabase/server";
+
+/** Address suggestions for start and destination, limited to Austria. */
+export async function GET(request: Request) {
+  const supabase = await supabaseServer();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
+
+  const url = new URL(request.url);
+  const q = url.searchParams.get("q") ?? "";
+  const session = url.searchParams.get("session") ?? "";
+  try {
+    const suggestions = await placesProvider().suggest(q, session);
+    return Response.json({ suggestions, provider: placesProvider().kind });
+  } catch {
+    return Response.json({ error: "Address search is unavailable. Try again in a few minutes." }, { status: 502 });
+  }
+}

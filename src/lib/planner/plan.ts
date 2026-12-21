@@ -2,8 +2,6 @@ import { addMinutes, noonBetween } from "./time";
 import type { Baseline, BaselineStation, Candidate, Plan, PlanFailure, PlanInput, Stop } from "./types";
 
 const EPS = 1e-6;
-/** A stop that would buy less than this is not worth the detour and is skipped. */
-const MIN_PURCHASE_L = 1;
 
 export function litresPerKm(input: Pick<PlanInput, "car">): number {
   return input.car.consumption / 100;
@@ -100,15 +98,24 @@ export function greedyPlan(input: PlanInput, detourLimitMin: number): Plan | Pla
             s.price! < here.price! - EPS &&
             isOpenAt(s, etaFor(input, s.routeKm, shift + here.detourMin)),
         );
-    if (cheaperAhead && needFinal - fuelAtStop > (cheaperAhead.routeKm - here.routeKm) * c + reserveL - fuelAtStop) {
-      buy = (cheaperAhead.routeKm - here.routeKm) * c + reserveL - fuelAtStop;
+    const buyAll = Math.min(car.tankL - fuelAtStop, needFinal - fuelAtStop);
+    const justEnough = cheaperAhead ? (cheaperAhead.routeKm - here.routeKm) * c + reserveL - fuelAtStop : Infinity;
+    // Deferring fuel to the cheaper station costs an extra stop, so only do it when it saves
+    // at least the minimum gap between plans; otherwise buy everything here.
+    const deferSaving = cheaperAhead ? (here.price! - cheaperAhead.price!) * Math.max(0, buyAll - justEnough) : 0;
+    if (cheaperAhead && justEnough < buyAll && deferSaving >= settings.minPlanGapEur) {
+      buy = justEnough;
     } else {
-      buy = Math.min(car.tankL - fuelAtStop, needFinal - fuelAtStop);
+      buy = buyAll;
     }
     buy = Math.max(0, buy);
 
-    if (buy < MIN_PURCHASE_L) {
-      // Nothing worth buying here: drive past without stopping.
+    // A small top-up (e.g. right after filling up) wastes one of the few stops: drive past,
+    // but only if the car still reaches a station or the destination without it.
+    const canDrivePast =
+      fuelAtStop - (D - here.routeKm) * c >= reserveL - EPS ||
+      pool.some((s) => s.routeKm > here.routeKm + EPS && fuelAtStop - (s.routeKm - here.routeKm) * c >= reserveL - EPS);
+    if (buy < EPS || (buy < settings.minPurchaseL && !isLast && canDrivePast)) {
       pos = here.routeKm;
       fuel = fuelAtStop;
       continue;
@@ -211,7 +218,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
   const kept: Plan[] = [];
   for (const p of plans) {
     const beaten = kept.some(
-      (k) => k.minutesAdded < p.minutesAdded && (p.saved ?? 0) < (k.saved ?? 0) + input.settings.minPlanGapEur,
+      (k) => k.minutesAdded <= p.minutesAdded && (p.saved ?? 0) < (k.saved ?? 0) + input.settings.minPlanGapEur,
     );
     if (!beaten) kept.push(p);
   }

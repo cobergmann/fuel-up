@@ -33,13 +33,37 @@ describe("greedyPlan", () => {
     expect(p.cost).toBeCloseTo(28.8);
   });
 
-  it("buys just enough to reach a cheaper station ahead", () => {
-    const p = greedyPlan(input(), 5);
+  it("buys just enough to reach a cheaper station ahead when that saves at least €1", () => {
+    const i = input();
+    i.candidates = i.candidates.map((s) => (s.id === "C" ? { ...s, price: 1.3 } : s));
+    const p = greedyPlan(i, 5);
     if ("kind" in p) throw new Error("expected a plan");
     expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([
       ["B", 10.8],
       ["C", 7.2],
     ]);
+  });
+
+  it("buys everything at once when waiting for a cheaper station saves under €1", () => {
+    const p = greedyPlan(input(), 5);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([["B", 18]]);
+  });
+
+  it("drives past a small top-up right after filling up", () => {
+    const p = greedyPlan(
+      input({ routeKm: 900, rangeNowKm: 60, candidates: [station("A", 10, 1.5), station("B", 40, 1.6), station("C", 600, 1.7)] }),
+      5,
+    );
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops.map((s) => s.station.id)).toEqual(["A", "C"]);
+  });
+
+  it("still buys a small amount when it is the only way to reach the next station", () => {
+    const p = greedyPlan(input({ rangeNowKm: 60, candidates: [station("A", 5, 1.6), station("B", 60, 1.5)] }), 5);
+    if ("kind" in p) throw new Error("expected a plan");
+    expect(p.stops[0].station.id).toBe("A");
+    expect(p.stops[0].litres).toBeLessThan(5);
   });
 
   it("reports no station when nothing priced is in range", () => {
