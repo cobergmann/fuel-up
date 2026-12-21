@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { MockPlaces, MockRouting } from "./mock";
+
+describe("mock Google providers", () => {
+  it("routes Salzburg to Vienna within Austria", async () => {
+    const r = await new MockRouting().computeRoute({ placeId: "mock:salzburg-hbf" }, { placeId: "mock:wien-westbahnhof" }, new Date());
+    expect(r.withinAustria).toBe(true);
+    expect(r.distanceKm).toBeGreaterThan(280);
+    expect(r.distanceKm).toBeLessThan(320);
+  });
+
+  it("rejects Salzburg to Innsbruck, which runs through Germany", async () => {
+    const r = await new MockRouting().computeRoute({ placeId: "mock:salzburg-hbf" }, { placeId: "mock:innsbruck-hbf" }, new Date());
+    expect(r.withinAustria).toBe(false);
+  });
+
+  it("gives larger detours to stations further off the route", async () => {
+    const routing = new MockRouting();
+    const r = await routing.computeRoute({ placeId: "mock:linz-hbf" }, { placeId: "mock:wien-hbf" }, new Date());
+    const d = await routing.detours(
+      r,
+      [
+        { id: "on", position: r.points[50], routeKm: 50 },
+        { id: "off", position: { lat: r.points[50].lat + 0.02, lng: r.points[50].lng }, routeKm: 50 },
+      ],
+      new Date(),
+    );
+    expect(d.get("on")).toBeLessThan(1);
+    expect(d.get("off")!).toBeGreaterThan(d.get("on")!);
+  });
+
+  it("suggests places by text", async () => {
+    const s = await new MockPlaces().suggest("westbahn");
+    expect(s[0].placeId).toBe("mock:wien-westbahnhof");
+  });
+});

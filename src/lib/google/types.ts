@@ -1,0 +1,31 @@
+import type { LatLng } from "../geo";
+
+/** A place picked from address suggestions. Google's terms allow storing only the place ID. */
+export type PlaceRef = { placeId: string };
+
+export type Suggestion = { placeId: string; primary: string; secondary: string };
+
+export type Route = {
+  /** Route geometry, for calculation only; never shown. */
+  points: LatLng[];
+  distanceKm: number;
+  durationSec: number;
+  /** Seconds from departure to reach `km` along the route. */
+  secondsAtKm: (km: number) => number;
+  /** False if any part of the route leaves Austria. */
+  withinAustria: boolean;
+};
+
+export type DetourQuery = { id: string; position: LatLng; routeKm: number };
+
+export interface RoutingProvider {
+  readonly kind: "google" | "mock";
+  computeRoute(origin: PlaceRef, destination: PlaceRef, departure: Date): Promise<Route>;
+  /** Extra driving minutes per station compared with the original route. */
+  detours(route: Route, stations: DetourQuery[], departure: Date): Promise<Map<string, number>>;
+}
+
+export interface PlacesProvider {
+  readonly kind: "google" | "mock";
+  suggest(input: string, sessionToken: string): Promise<Suggestion[]>;
+}
