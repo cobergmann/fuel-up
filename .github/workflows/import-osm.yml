@@ -1,25 +1,32 @@
 name: Import OpenStreetMap stations
 
-# Monthly refresh of the station master list. Run by hand from the Actions tab
-# (Run workflow) for the first import or after a schema change.
+# Refreshes the station master list in one Supabase project.
+# Secrets SUPABASE_URL and SUPABASE_SECRET_KEY live in the GitHub environments "dev" and "prod".
+# - By hand: Actions → Import OpenStreetMap stations → Run workflow → pick the environment.
+# - Monthly: always prod, and only once the repository variable OSM_IMPORT_SCHEDULE is "on".
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Supabase project to import into
+        type: choice
+        options: [dev, prod]
+        default: dev
   schedule:
     - cron: "17 3 2 * *" # 03:17 UTC on the 2nd of each month
 
 permissions:
   contents: read
 
-concurrency:
-  group: import-osm
-  cancel-in-progress: false
-
 jobs:
   import:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The schedule runs only once the repository variable OSM_IMPORT_SCHEDULE is "on".
     if: github.event_name == 'workflow_dispatch' || vars.OSM_IMPORT_SCHEDULE == 'on'
+    environment: ${{ inputs.environment || 'prod' }}
+    concurrency:
+      group: import-osm-${{ inputs.environment || 'prod' }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
