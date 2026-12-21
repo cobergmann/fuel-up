@@ -1,0 +1,46 @@
+name: Import OpenStreetMap stations
+
+# Refreshes the station master list in one Supabase project.
+# Secrets SUPABASE_URL and SUPABASE_SECRET_KEY live in the GitHub environments "dev" and "prod".
+# - By hand: Actions → Import OpenStreetMap stations → Run workflow → pick the environment.
+# - Monthly: always prod, and only once the repository variable OSM_IMPORT_SCHEDULE is "on".
+# - Pull requests that change the import: dev, so the import is tested before it reaches main.
+on:
+  pull_request:
+    paths:
+      - scripts/import-osm.ts
+      - .github/workflows/import-osm.yml
+      - supabase/migrations/**
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Supabase project to import into
+        type: choice
+        options: [dev, prod]
+        default: dev
+  schedule:
+    - cron: "17 3 2 * *" # 03:17 UTC on the 2nd of each month
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event_name != 'schedule' || vars.OSM_IMPORT_SCHEDULE == 'on'
+    environment: ${{ github.event_name == 'pull_request' && 'dev' || inputs.environment || 'prod' }}
+    concurrency:
+      group: import-osm-${{ github.event_name == 'pull_request' && 'dev' || inputs.environment || 'prod' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx scripts/import-osm.ts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

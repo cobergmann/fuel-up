@@ -1,15 +1,22 @@
 import "server-only";
-import { cumulativeKm, pointAtKm, projectOntoPolyline } from "../geo";
+import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../geo";
 import type { Endpoint, RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import { EControlError, mapLimited, stationsNear, type EControlStation } from "../stations/econtrol";
-import { openingFromHours } from "../stations/opening";
+import { boxAround, linkEControl, type Linked, type MasterStation } from "../stations/link";
+import { openingFromHours, type HoursEntry } from "../stations/opening";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
 import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, round } from "./plan";
 import type { ArrivalLevel, BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
 const MAX_OFF_ROUTE_KM = 3;
+/** OpenStreetMap-only stations further off the line than this cannot be "on the route". */
+const OSM_ON_ROUTE_KM = 1;
+/** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
+const NEARBY_PRICED = 5;
+const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map((day) => ({ day, from: "00:00", to: "24:00" }));
 
 export type TripRequest = {
   fromPlaceId: string;
@@ -76,6 +83,7 @@ export async function runPlan(
   routing: RoutingProvider,
   settings: Settings,
   emit: (e: PlanEvent) => void,
+  stationsDb?: { reader: SupabaseClient; writer: SupabaseClient | null },
 ): Promise<PlanResult> {
   const deadline = AbortSignal.timeout(settings.calcTimeLimitSec * 1000);
   const priceLookup = new Date();
@@ -157,19 +165,39 @@ export async function runPlan(
     throw e;
   }
 
+  // Link the E-Control stations to the master list: motorway flag, OpenStreetMap opening hours,
+  // and the stations along the route that E-Control never returns (used for the baseline only).
+  let linked = new Map<number, Linked>();
+  let osmOnly: MasterStation[] = [];
+  if (stationsDb) {
+    try {
+      ({ linked, osmOnly } = await linkEControl(stationsDb.reader, stationsDb.writer, [...found.values()], boxAround(route.points)));
+    } catch (e) {
+      // Planning still works without the master list; only the motorway estimate is lost.
+      console.error("station linking failed", e);
+    }
+  }
+
+  const project = <T extends { lat: number; lng: number }>(s: T) => {
+    const { alongKm, offKm } = projectOntoPolyline(s, route.points, cum);
+    return { s, offKm, routeKm: alongKm * scale };
+  };
   const near = [...found.values()]
-    .map((s) => ({ s, ...projectOntoPolyline(s, route.points, cum) }))
-    .filter((x) => x.offKm <= MAX_OFF_ROUTE_KM)
-    .map((x) => ({ ...x, routeKm: x.alongKm * scale }))
-    .filter((x) => x.routeKm < route.distanceKm);
+    .map(project)
+    .filter((x) => x.offKm <= MAX_OFF_ROUTE_KM && x.routeKm < route.distanceKm);
+  // OpenStreetMap-only stations matter only if they could be "on the route" for the baseline.
+  const osmNear = osmOnly.map(project).filter((x) => x.offKm <= OSM_ON_ROUTE_KM && x.routeKm < route.distanceKm);
 
   // 5. Detours.
-  emit({ type: "detours", stations: near.length });
+  emit({ type: "detours", stations: near.length + osmNear.length });
   let detours: Map<string, number>;
   try {
     detours = await routing.detours(
       route,
-      near.map((x) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+      [
+        ...near.map((x) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+        ...osmNear.map((x) => ({ id: `osm:${x.s.id}`, position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+      ],
       req.departure,
     );
   } catch {
@@ -179,36 +207,50 @@ export async function runPlan(
 
   emit({ type: "comparing" });
   const address = (s: EControlStation) => `${s.address}, ${s.postalCode} ${s.city}`;
+  // Every candidate is a station E-Control lists right now, so a recommended stop always exists.
   const candidates: Candidate[] = near
     .filter((x) => detours.has(String(x.s.id)))
-    .map((x) => ({
-      id: String(x.s.id),
-      name: x.s.name,
-      address: address(x.s),
-      lat: x.s.lat,
-      lng: x.s.lng,
-      routeKm: x.routeKm,
-      detourMin: detours.get(String(x.s.id))!,
-      price: x.s.price,
-      // Motorway detection needs the OpenStreetMap service-area import (next step).
-      motorway: false,
-      opening: openingFromHours(x.s.hours),
-    }));
+    .map((x) => {
+      const link = linked.get(x.s.id);
+      const hours = x.s.hours.length ? openingFromHours(x.s.hours) : link?.osmOpeningHours === "24/7" ? openingFromHours(ALL_DAY) : openingFromHours([]);
+      return {
+        id: String(x.s.id),
+        name: x.s.name,
+        address: address(x.s),
+        lat: x.s.lat,
+        lng: x.s.lng,
+        routeKm: x.routeKm,
+        detourMin: detours.get(String(x.s.id))!,
+        price: x.s.price,
+        motorway: link?.motorway ?? false,
+        opening: hours,
+      };
+    });
   input.candidates = candidates;
 
   // 6. Baseline: stations on the route, with shown price or the estimate.
-  const onRoute = candidates.filter((s) => s.detourMin < settings.onRouteDetourMin);
-  const baselineStations: BaselineStation[] = onRoute
-    .map((s) => {
-      const f = found.get(Number(s.id))!;
-      if (s.price !== null) return { id: s.id, name: s.name, routeKm: s.routeKm, price: s.price, estimated: false };
-      if (!f.nearbyPrices.length) return null;
-      const est = s.motorway
-        ? (f.nearbyPrices.reduce((a, b) => a + b, 0) / f.nearbyPrices.length) * (1 + settings.motorwaySurcharge)
-        : Math.max(...f.nearbyPrices);
-      return { id: s.id, name: s.name, routeKm: s.routeKm, price: round(est, 3), estimated: true };
-    })
-    .filter((x): x is BaselineStation => x !== null);
+  const estimate = (motorway: boolean, prices: number[]) =>
+    motorway ? (prices.reduce((a, b) => a + b, 0) / prices.length) * (1 + settings.motorwaySurcharge) : Math.max(...prices);
+  const priced = [...found.values()].filter((f) => f.price !== null);
+  const pricesAround = (p: { lat: number; lng: number }) =>
+    priced
+      .map((f) => ({ price: f.price!, km: haversineKm(p, f) }))
+      .sort((a, b) => a.km - b.km)
+      .slice(0, NEARBY_PRICED)
+      .map((x) => x.price);
+
+  const baselineStations: BaselineStation[] = [];
+  for (const s of candidates.filter((c) => c.detourMin < settings.onRouteDetourMin)) {
+    const f = found.get(Number(s.id))!;
+    if (s.price !== null) baselineStations.push({ id: s.id, name: s.name, routeKm: s.routeKm, price: s.price, estimated: false });
+    else if (f.nearbyPrices.length) baselineStations.push({ id: s.id, name: s.name, routeKm: s.routeKm, price: round(estimate(s.motorway, f.nearbyPrices), 3), estimated: true });
+  }
+  for (const x of osmNear) {
+    const d = detours.get(`osm:${x.s.id}`);
+    const prices = pricesAround(x.s);
+    if (d === undefined || d >= settings.onRouteDetourMin || !prices.length) continue;
+    baselineStations.push({ id: `osm:${x.s.id}`, name: x.s.name ?? "Fuel station", routeKm: x.routeKm, price: round(estimate(x.s.motorway, prices), 3), estimated: true });
+  }
   const base = computeBaseline(input, baselineStations);
 
   // 7. Plans.
