@@ -11,6 +11,8 @@ export const maxDuration = 60;
 type Body = {
   fromPlaceId?: string;
   toPlaceId?: string;
+  fromLabel?: string;
+  toLabel?: string;
   carId?: string;
   rangeKm?: number;
   departure?: string | null;
@@ -25,6 +27,8 @@ function bad(message: string, status = 400) {
  * Plans fuel stops for one trip. Streams newline-delimited JSON: progress events,
  * then one { type: "result" } event.
  */
+const label = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : undefined);
+
 export async function POST(request: Request) {
   const supabase = await supabaseServer();
   const {
@@ -65,6 +69,8 @@ export async function POST(request: Request) {
           {
             fromPlaceId: body.fromPlaceId!,
             toPlaceId: body.toPlaceId!,
+            fromLabel: label(body.fromLabel),
+            toLabel: label(body.toLabel),
             departure,
             rangeKm,
             arrival,

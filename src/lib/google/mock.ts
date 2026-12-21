@@ -46,6 +46,8 @@ function leavesAustria(a: LatLng, b: LatLng): boolean {
 
 export class MockRouting implements RoutingProvider {
   readonly kind = "mock" as const;
+  /** The mock route is a straight line, so roadside stations sit up to ~1 km off it. */
+  readonly onRouteSlackKm = ON_ROUTE_KM;
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async computeRoute(origin: PlaceRef, destination: PlaceRef, _departure: Date): Promise<Route> {

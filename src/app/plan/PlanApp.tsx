@@ -66,6 +66,8 @@ export function PlanApp({ cars, live }: Props) {
         body: JSON.stringify({
           fromPlaceId: from!.placeId,
           toPlaceId: to!.placeId,
+          fromLabel: from!.primary,
+          toLabel: to!.primary,
           carId,
           rangeKm,
           arrival,
