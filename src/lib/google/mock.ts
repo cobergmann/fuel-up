@@ -46,7 +46,8 @@ function leavesAustria(a: LatLng, b: LatLng): boolean {
 export class MockRouting implements RoutingProvider {
   readonly kind = "mock" as const;
 
-  async computeRoute(origin: PlaceRef, destination: PlaceRef): Promise<Route> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async computeRoute(origin: PlaceRef, destination: PlaceRef, _departure: Date): Promise<Route> {
     const a = place(origin);
     const b = place(destination);
     const straight = haversineKm(a, b);
@@ -63,7 +64,8 @@ export class MockRouting implements RoutingProvider {
     };
   }
 
-  async detours(route: Route, stations: DetourQuery[]): Promise<Map<string, number>> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async detours(route: Route, stations: DetourQuery[], _departure: Date): Promise<Map<string, number>> {
     const cum = cumulativeKm(route.points);
     const out = new Map<string, number>();
     for (const s of stations) {
