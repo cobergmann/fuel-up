@@ -202,7 +202,7 @@ async function main() {
   // 4. Motorway flags.
   const { data: flagged, error } = await db.rpc("refresh_motorway_flags");
   check(error, "refresh motorway flags");
-  console.log(`motorway flags refreshed: ${flagged} stations`);
+  console.log(`motorway flags changed: ${flagged} stations`);
 }
 
 main().catch((e) => {
