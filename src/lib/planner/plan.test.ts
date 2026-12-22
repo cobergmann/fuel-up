@@ -196,19 +196,25 @@ describe("top-up stops", () => {
 
   it("adds a plan that buys just enough to reach a much cheaper station, after the default", () => {
     const i = input({ rangeNowKm: 60, candidates: dearThenCheap });
-    // 55 km to Cheap plus the 50 km reserve, less the 55 km left at Dear: 50 km, 3.6 L.
-    expect(show(buildPlans(i, base(i, 1.8)))).toEqual([[["Dear", 44, false]], [["Dear", 3.6, true], ["Cheap", 44.4, false]]]);
+    // 55 km to Cheap plus the 50 km reserve, less the 55 km left at Dear: 50 km, 3.6 L, rounded up to 5 L.
+    expect(show(buildPlans(i, base(i, 1.8)))).toEqual([[["Dear", 44, false]], [["Dear", 5, true], ["Cheap", 43, false]]]);
   });
 
-  it("works however little the top-up buys", () => {
+  it("rounds a tiny top-up up to 5 L instead of dropping it", () => {
     const i = input({ rangeNowKm: 109, candidates: dearThenCheap });
     const p = buildPlans(i, base(i, 1.8)).plans.at(-1)!;
-    expect(p.stops.map((s) => s.litres)).toEqual([0.1, 44.3]);
+    expect(p.stops.map((s) => s.litres)).toEqual([5, 39.4]);
+  });
+
+  it("buys more than 5 L when reaching the cheaper station takes more", () => {
+    const i = input({ rangeNowKm: 60, candidates: [dearThenCheap[0], station("Cheap", 160, 1.4)] });
+    // 160 km plus the 50 km reserve, less the 60 km at the start: 150 km, 10.8 L.
+    expect(show(buildPlans(i, base(i, 1.8))).at(-1)![0]).toEqual(["Dear", 10.8, true]);
   });
 
   it("is not beaten by having no baseline to compare with", () => {
     const r = buildPlans(input({ rangeNowKm: 60, candidates: [dearThenCheap[0], station("Cheap", 60, 1.4, 4)] }), null);
-    expect(show(r).at(-1)).toEqual([["Dear", 3.6, true], ["Cheap", 44.4, false]]);
+    expect(show(r).at(-1)).toEqual([["Dear", 5, true], ["Cheap", 43, false]]);
     expect(r.plans[0].stops.some((s) => s.topUp)).toBe(false);
   });
 
@@ -224,7 +230,7 @@ describe("top-up stops", () => {
 
   it("works with a full tank on arrival, up to three stops", () => {
     const i = input({ rangeNowKm: 60, arriveFull: true, candidates: [...dearThenCheap, station("End", 295, 1.7)] });
-    expect(show(buildPlans(i, base(i, 1.8))).at(-1)).toEqual([["Dear", 3.6, true], ["Cheap", 44.4, false], ["End", 16.9, false]]);
+    expect(show(buildPlans(i, base(i, 1.8))).at(-1)).toEqual([["Dear", 5, true], ["Cheap", 43, false], ["End", 16.9, false]]);
   });
 
   it("finds the best top-up in an exhaustive search, so nothing hidden blocks one", () => {
@@ -242,9 +248,10 @@ describe("top-up stops", () => {
           const needed = Math.ceil((b.routeKm + 50 - start) * 0.72 - 1e-6) / 10;
           if (b.routeKm <= a.routeKm || b.price! >= a.price! || a.routeKm > start - 50 || needed < 0.1) continue;
           const atA = (start - a.routeKm) * 0.072;
-          if (needed >= Math.floor((48 - atA) * 10 + 1e-6) / 10) continue;
-          const atB = (start - b.routeKm) * 0.072 + needed;
-          top = Math.max(top, needed * (usual - a.price!) + (Math.floor((48 - atB) * 10 + 1e-6) / 10) * (usual - b.price!));
+          const buy = Math.max(5, needed);
+          if (buy >= Math.floor((48 - atA) * 10 + 1e-6) / 10) continue;
+          const atB = (start - b.routeKm) * 0.072 + buy;
+          top = Math.max(top, buy * (usual - a.price!) + (Math.floor((48 - atB) * 10 + 1e-6) / 10) * (usual - b.price!));
         }
       const p = bestPlan(i, 5, usual, Infinity, true);
       if ("kind" in p) expect(top).toBe(-Infinity);
@@ -277,9 +284,10 @@ describe("top-up stops", () => {
         expect(fuel).toBeGreaterThanOrEqual(3.6 - 1e-6);
         fuel += s.litres;
         if (!s.topUp) return expect(fuel).toBeGreaterThan(47.89);
+        expect(s.litres).toBeGreaterThanOrEqual(5);
         expect(all[k + 1].topUp).toBe(false);
         expect(all[k + 1].price).toBeLessThan(s.price);
-        expect(fuel - (all[k + 1].station.routeKm - km) * 0.072).toBeLessThan(3.7 + 1e-6);
+        if (s.litres > 5) expect(fuel - (all[k + 1].station.routeKm - km) * 0.072).toBeLessThan(3.7 + 1e-6);
       });
       expect(fuel - (600 - km) * 0.072).toBeGreaterThanOrEqual(3.6 - 1e-6);
     }

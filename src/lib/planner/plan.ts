@@ -4,6 +4,9 @@ import type { Baseline, BaselineStation, Candidate, Plan, PlanFailure, PlanInput
 
 const EPS = 1e-6;
 
+/** Smaller top-ups are rounded up to this, litres: some stations tell customers 5 L is their minimum. Never blocks one. */
+export const MIN_TOP_UP_L = 5;
+
 export function litresPerKm(input: Pick<PlanInput, "car">): number {
   return input.car.consumption / 100;
 }
@@ -57,7 +60,7 @@ function scoreOn(litres: number, p: { score: number; litres: number; cost: numbe
  * the destination.
  *
  * With `topUp`, the best plan with a top-up stop instead: one that buys just enough to reach a
- * cheaper station with the reserve intact, and fills up there. No smallest amount applies to it.
+ * cheaper station with the reserve intact (at least MIN_TOP_UP_L), and fills up there.
  */
 export function bestPlan(
   input: PlanInput,
@@ -128,8 +131,9 @@ export function bestPlan(
       if (left < reserveL - EPS) break;
       visit(j, left, shift + detourMin, more - 1, total, all);
       // The stop after a top-up always fills the tank.
-      const enough = upTo01((pool[j].routeKm - km) * c + reserveL - at);
-      if (!topUp || picked.at(-1)?.topUp || enough < 0.1 || enough >= buy - EPS || pool[j].price! >= price - EPS) continue;
+      const missing = upTo01((pool[j].routeKm - km) * c + reserveL - at);
+      const enough = Math.max(missing, MIN_TOP_UP_L);
+      if (!topUp || picked.at(-1)?.topUp || missing < 0.1 || enough >= buy - EPS || pool[j].price! >= price - EPS) continue;
       const arrive = at + enough - (pool[j].routeKm - km) * c;
       visit(j, arrive, shift + detourMin, more - 1, sum + enough * (usual - price), [...picked, { i, litres: enough, topUp: true }]);
     }
