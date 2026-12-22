@@ -89,14 +89,14 @@ export async function linkEControl(
   const matches = mutualNearest(ecPoints, osmFree.map((r) => ({ id: r.id, lat: r.lat, lng: r.lng })));
   const osmById = new Map(osmFree.map((r) => [r.id, r]));
 
-  const newLinks: { source: string; source_id: string; station_id: string; name: string; address: string; lat: number; lng: number }[] = [];
+  const newLinks: { source: string; source_id: string; station_id: string; name: string | null; address: string | null; lat: number; lng: number }[] = [];
   const unmatched: EControlStation[] = [];
   for (const s of unknown) {
     const osmId = matches.get(`new:${s.id}`);
     const osm = osmId ? osmById.get(osmId) : undefined;
     if (osm) {
       linked.set(s.id, { stationId: osm.id, motorway: osm.motorway, osmOpeningHours: osm.opening_hours });
-      newLinks.push({ source: "econtrol", source_id: String(s.id), station_id: osm.id, name: s.name, address: `${s.address}, ${s.postalCode} ${s.city}`, lat: s.lat, lng: s.lng });
+      newLinks.push({ source: "econtrol", source_id: String(s.id), station_id: osm.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng });
     } else {
       unmatched.push(s);
       linked.set(s.id, { stationId: null, motorway: false, osmOpeningHours: null });
@@ -114,7 +114,7 @@ export async function linkEControl(
         data.forEach((row, i) => {
           const s = unmatched[i];
           linked.set(s.id, { stationId: row.id, motorway: row.motorway, osmOpeningHours: null });
-          newLinks.push({ source: "econtrol", source_id: String(s.id), station_id: row.id, name: s.name, address: `${s.address}, ${s.postalCode} ${s.city}`, lat: s.lat, lng: s.lng });
+          newLinks.push({ source: "econtrol", source_id: String(s.id), station_id: row.id, name: s.name, address: s.address, lat: s.lat, lng: s.lng });
         });
       }
     }
@@ -123,7 +123,7 @@ export async function linkEControl(
       ...newLinks.map((l) => ({ ...l, last_seen: now })),
       ...known.map((s) => ({
         source: "econtrol", source_id: String(s.id), station_id: byEControl.get(String(s.id))!.id,
-        name: s.name, address: `${s.address}, ${s.postalCode} ${s.city}`, lat: s.lat, lng: s.lng, last_seen: now,
+        name: s.name, address: s.address, lat: s.lat, lng: s.lng, last_seen: now,
       })),
     ];
     if (seen.length) await writer.from("station_sources").upsert(seen, { onConflict: "source,source_id" });

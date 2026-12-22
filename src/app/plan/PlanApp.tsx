@@ -81,6 +81,7 @@ export function PlanApp({ cars, live }: Props) {
       }
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
+      let finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -89,13 +90,16 @@ export function PlanApp({ cars, live }: Props) {
         while ((nl = buf.indexOf("\n")) >= 0) {
           const e = JSON.parse(buf.slice(0, nl)) as PlanEvent;
           buf = buf.slice(nl + 1);
-          if (e.type === "result") setView({ kind: "result", result: e.result });
-          else setProgress((p) => ({ ...p, [e.type]: e }));
+          if (e.type === "result") {
+            finished = true;
+            setView({ kind: "result", result: e.result });
+          } else setProgress((p) => ({ ...p, [e.type]: e }));
         }
       }
+      if (!finished && !ctrl.signal.aborted) setView({ kind: "result", result: { kind: "connection-lost" } });
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
-      setView({ kind: "result", result: { kind: "source-down", source: "route" } });
+      setView({ kind: "result", result: { kind: "connection-lost" } });
     }
   }
 

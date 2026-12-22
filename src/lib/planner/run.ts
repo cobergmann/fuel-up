@@ -2,7 +2,7 @@ import "server-only";
 import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../geo";
 import type { Endpoint, RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
-import { EControlError, mapLimited, stationsNear, type EControlStation } from "../stations/econtrol";
+import { EControlDataError, EControlError, mapLimited, stationsNear, type EControlStation, type RecordProblem } from "../stations/econtrol";
 import { averagePrices } from "../stations/bulletin";
 import { boxAround, linkEControl, type Linked, type MasterStation } from "../stations/link";
 import { openingFromHours, type HoursEntry } from "../stations/opening";
@@ -96,7 +96,17 @@ export type PlanResult =
   | { kind: "outside-area"; from: string; to: string }
   | { kind: "no-station"; trip: TripView; nearest: { name: string; km: number; mapsUrl: string } | null }
   | { kind: "source-down"; source: "prices" | "route" }
+  /** E-Control answers, but without one usable price. tankLasts: the car gets there without a stop. */
+  | { kind: "no-prices"; trip: TripView; tankLasts: boolean }
+  /** An error on our side. The reference finds it in the logs. */
+  | { kind: "failed"; reference: string }
+  /** The browser lost the answer. */
+  | { kind: "connection-lost" }
   | { kind: "timeout" };
+
+/** Shown when the source leaves the field out. */
+const NO_NAME = "Unnamed station";
+const NO_ADDRESS = "Address not available";
 
 type Found = EControlStation & { nearbyPrices: number[] };
 
@@ -193,13 +203,16 @@ export async function runPlan(
   const averagesPromise = germany.length ? averagePrices(req.car.fuel) : Promise.resolve(null);
   emit({ type: "prices", done: 0, total: queryPoints.length });
 
+  const noPrices: PlanResult = { kind: "no-prices", trip, tankLasts: req.rangeKm - route.distanceKm >= settings.safetyReserveKm };
   const found = new Map<number, Found>();
+  const problems = new Map<string, RecordProblem>();
   try {
     await mapLimited(
       queryPoints,
       settings.parallelEControlRequests,
       async (p) => {
-        const list = await stationsNear(p.lat, p.lng, req.car.fuel, deadline);
+        const { stations: list, problems: bad } = await stationsNear(p.lat, p.lng, req.car.fuel, deadline);
+        for (const b of bad) problems.set(b.raw, b);
         const prices = list.map((s) => s.price).filter((x): x is number => x !== null);
         for (const s of list) {
           const prev = found.get(s.id);
@@ -210,9 +223,27 @@ export async function runPlan(
       (done) => emit({ type: "prices", done, total: queryPoints.length }),
     );
   } catch (e) {
-    if (e instanceof EControlError) return { kind: "source-down", source: "prices" };
-    if (deadline.aborted) return { kind: "timeout" };
+    if (e instanceof EControlError) {
+      console.error("econtrol-down", e);
+      return { kind: "source-down", source: "prices" };
+    }
+    if (e instanceof EControlDataError) {
+      console.error("econtrol-unusable", e);
+      return noPrices;
+    }
+    if (deadline.aborted) {
+      console.error("plan-timeout: E-Control prices not complete", JSON.stringify({ limitSec: settings.calcTimeLimitSec, queries: queryPoints.length }));
+      return { kind: "timeout" };
+    }
     throw e;
+  }
+  // Vercel → Logs, search "econtrol-": every incomplete record, with what E-Control sent.
+  if (problems.size) console.warn("econtrol-incomplete", JSON.stringify([...problems.values()]));
+  const skipped = [...problems.values()].filter((p) => p.skipped).length;
+  // Without this, a trip would end in "no station", although the stations are there.
+  if ((found.size || skipped) && ![...found.values()].some((f) => f.price !== null)) {
+    console.error("econtrol-no-prices", JSON.stringify({ fuel: req.car.fuel, stations: found.size, skipped, queries: queryPoints.length, routeKm: round(route.distanceKm, 1) }));
+    return noPrices;
   }
 
   // Link the E-Control stations to the master list: motorway flag, OpenStreetMap opening hours,
@@ -295,15 +326,15 @@ export async function runPlan(
       const d = detours.get(String(x.s.id));
       if (d === undefined || d >= settings.onRouteDetourMin) continue;
       const f = found.get(x.s.id)!;
-      if (x.s.price !== null) list.push({ id: String(x.s.id), name: x.s.name, routeKm: x.routeKm, price: x.s.price, estimated: false });
+      if (x.s.price !== null) list.push({ id: String(x.s.id), name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: x.s.price, estimated: false });
       else if (f.nearbyPrices.length)
-        list.push({ id: String(x.s.id), name: x.s.name, routeKm: x.routeKm, price: round(estimate(motorwayOf(x), f.nearbyPrices), 3), estimated: true });
+        list.push({ id: String(x.s.id), name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: round(estimate(motorwayOf(x), f.nearbyPrices), 3), estimated: true });
     }
     for (const x of osmNear) {
       const d = detours.get(`osm:${x.s.id}`);
       const prices = pricesAround(x.s);
       if (d === undefined || d >= settings.onRouteDetourMin || !prices.length) continue;
-      list.push({ id: `osm:${x.s.id}`, name: x.s.name ?? "Fuel station", routeKm: x.routeKm, price: round(estimate(x.s.motorway, prices), 3), estimated: true });
+      list.push({ id: `osm:${x.s.id}`, name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: round(estimate(x.s.motorway, prices), 3), estimated: true });
     }
     return list;
   };
@@ -355,10 +386,12 @@ export async function runPlan(
     console.error("detours failed", e);
     return { kind: "source-down", source: "route" };
   }
-  if (deadline.aborted) return { kind: "timeout" };
+  if (deadline.aborted) {
+    console.error("plan-timeout: detours finished too late", JSON.stringify({ limitSec: settings.calcTimeLimitSec, measured: toMeasure.length }));
+    return { kind: "timeout" };
+  }
 
   emit({ type: "comparing" });
-  const address = (s: EControlStation) => `${s.address}, ${s.postalCode} ${s.city}`;
   // Every candidate is a station E-Control lists right now, so a recommended stop always exists.
   const candidates: Candidate[] = near
     .filter((x) => detours.has(String(x.s.id)))
@@ -366,8 +399,8 @@ export async function runPlan(
       const link = linked.get(x.s.id);
       return {
         id: String(x.s.id),
-        name: x.s.name,
-        address: address(x.s),
+        name: x.s.name ?? NO_NAME,
+        address: x.s.address ?? NO_ADDRESS,
         lat: x.s.lat,
         lng: x.s.lng,
         routeKm: x.routeKm,

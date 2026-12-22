@@ -61,7 +61,11 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (e: PlanEvent) => controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
+      let lastStep = "start";
+      const send = (e: PlanEvent) => {
+        controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
+        lastStep = e.type;
+      };
       try {
         const result = await runPlan(
           {
@@ -81,8 +85,23 @@ export async function POST(request: Request) {
         );
         send({ type: "result", result });
       } catch (e) {
-        console.error("plan failed", e);
-        send({ type: "result", result: { kind: "source-down", source: "route" } });
+        // Everything needed to repeat the trip. The user sees the reference, not the cause.
+        const reference = crypto.randomUUID().slice(0, 8);
+        console.error(
+          "plan failed",
+          JSON.stringify({
+            reference,
+            lastStep,
+            fromPlaceId: body.fromPlaceId,
+            toPlaceId: body.toPlaceId,
+            departure: departure.toISOString(),
+            rangeKm,
+            arriveFull: body.arriveFull === true,
+            car: { model: car.modelName, fuel: car.fuel, tankL: car.tankL, consumption: car.consumption },
+          }),
+          e,
+        );
+        send({ type: "result", result: { kind: "failed", reference } });
       } finally {
         controller.close();
       }
