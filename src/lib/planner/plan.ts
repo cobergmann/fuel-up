@@ -1,3 +1,4 @@
+import type { Span } from "../countries";
 import { addMinutes, noonBetween } from "./time";
 import type { Baseline, BaselineStation, Candidate, Plan, PlanFailure, PlanInput, Stop } from "./types";
 
@@ -13,22 +14,23 @@ export function litresNow(input: Pick<PlanInput, "car" | "rangeNowKm">): number 
 
 /**
  * Litres wanted in the tank on arrival.
- * none: the safety reserve. half: half a tank (at least the reserve).
+ * none: the safety reserve. half: half a tank (at least the reserve),
+ * or as much as the last station allows if that is far behind (a destination in Germany).
  * full: as full as filling up at the last station before the destination allows,
  * since no tank can arrive 100% full.
  */
 export function arrivalTargetL(input: PlanInput, lastStationKm?: number): number {
   const c = litresPerKm(input);
   const reserve = input.settings.safetyReserveKm * c;
+  const km = lastStationKm ?? input.routeKm;
+  const fullAtLastStation = input.car.tankL - (input.routeKm - km) * c;
   switch (input.arrival) {
     case "none":
       return reserve;
     case "half":
-      return Math.max(input.car.tankL / 2, reserve);
-    case "full": {
-      const km = lastStationKm ?? input.routeKm;
-      return Math.max(input.car.tankL - (input.routeKm - km) * c, reserve);
-    }
+      return Math.max(Math.min(input.car.tankL / 2, fullAtLastStation), reserve);
+    case "full":
+      return Math.max(fullAtLastStation, reserve);
   }
 }
 
@@ -78,13 +80,21 @@ export function greedyPlan(input: PlanInput, detourLimitMin: number): Plan | Pla
         fuel - (s.routeKm - pos) * c >= reserveL - EPS &&
         isOpenAt(s, etaFor(input, s.routeKm, shift)),
     );
-    if (reachable.length === 0) return { kind: "no-station", atKm: pos };
+    if (reachable.length === 0) {
+      // Already refuelled and only a top-up short of the arrival wish: that is good enough.
+      if (stops.length && fuel - needToDest >= reserveL - EPS) break;
+      return { kind: "no-station", atKm: pos };
+    }
 
-    const here = reachable.reduce((best, s) =>
+    // The last allowed stop must be one the destination can be reached from, e.g. the last
+    // stations before a long stretch through Germany, where we have none.
+    const lastStop = stops.length === settings.maxStops - 1;
+    const finishers = lastStop ? reachable.filter((s) => s.routeKm + (car.tankL - reserveL) / c >= D - EPS) : [];
+    const here = (finishers.length ? finishers : reachable).reduce((best, s) =>
       s.price! < best.price! - EPS || (Math.abs(s.price! - best.price!) <= EPS && s.routeKm < best.routeKm) ? s : best,
     );
     const fuelAtStop = fuel - (here.routeKm - pos) * c;
-    const isLast = stops.length === settings.maxStops - 1;
+    const isLast = lastStop;
     const needFinal = (D - here.routeKm) * c + targetL;
 
     let buy: number;
@@ -115,7 +125,8 @@ export function greedyPlan(input: PlanInput, detourLimitMin: number): Plan | Pla
     const canDrivePast =
       fuelAtStop - (D - here.routeKm) * c >= reserveL - EPS ||
       pool.some((s) => s.routeKm > here.routeKm + EPS && fuelAtStop - (s.routeKm - here.routeKm) * c >= reserveL - EPS);
-    if (buy < EPS || (buy < settings.minPurchaseL && !isLast && canDrivePast)) {
+    const arrivesAnyway = stops.length > 0 && fuelAtStop - (D - here.routeKm) * c >= reserveL - EPS;
+    if (buy < EPS || (buy < settings.minPurchaseL && (!isLast || arrivesAnyway) && canDrivePast)) {
       pos = here.routeKm;
       fuel = fuelAtStop;
       continue;
@@ -198,12 +209,15 @@ function summarise(stops: Baseline["stops"]): Baseline {
  * saves less than the minimum gap more than a plan with fewer added minutes. The baseline
  * counts as a plan with no added minutes, so a plan must save at least the gap against it.
  * `noSaving` is true when plans existed but none saved enough against the baseline.
+ * A baseline that stops in Germany never drops a plan: "just refuel as usual" would send the
+ * driver to a German station, which is what the plan is there to avoid.
  */
 export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure; noSaving?: boolean } {
   const results = input.settings.detourLimitsMin.map((limit) => greedyPlan(input, limit));
   const plans: Plan[] = [];
   let failure: PlanFailure | undefined;
   let droppedByBaseline = false;
+  const germanBase = base?.stops.some((s) => s.station.german) ?? false;
 
   for (const r of results) {
     if ("kind" in r) {
@@ -214,7 +228,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
     const key = r.stops.map((s) => `${s.station.id}:${s.litres}`).join("|");
     if (plans.some((p) => p.stops.map((s) => `${s.station.id}:${s.litres}`).join("|") === key)) continue;
     r.saved = base ? round(r.litres * base.price - r.cost, 2) : null;
-    if (r.saved !== null && r.saved < input.settings.minPlanGapEur) {
+    if (r.saved !== null && !germanBase && r.saved < input.settings.minPlanGapEur) {
       droppedByBaseline = true;
       continue;
     }
@@ -231,6 +245,30 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
   }
   if (kept.length) return { plans: kept };
   return droppedByBaseline ? { plans: [], noSaving: true } : { plans: [], failure };
+}
+
+/**
+ * Km at which the car is down to its reserve on or because of a stretch through Germany, even
+ * when it fills up at every usable station on the way. Null if Germany is not what stops the trip.
+ */
+export function runsDryInGermany(input: PlanInput, germany: Span[]): number | null {
+  const c = litresPerKm(input);
+  const reserveKm = input.settings.safetyReserveKm;
+  const stations = input.candidates.filter((s) => s.price !== null && s.routeKm < input.routeKm).sort((a, b) => a.routeKm - b.routeKm);
+  let reach = input.rangeNowKm - reserveKm;
+  let from = 0;
+  let to = input.routeKm;
+  for (const s of stations) {
+    if (!s.opening(etaFor(input, s.routeKm, 0)).open) continue;
+    if (s.routeKm > reach + EPS) {
+      to = s.routeKm;
+      break;
+    }
+    from = s.routeKm;
+    reach = Math.max(reach, s.routeKm + input.car.tankL / c - reserveKm);
+  }
+  if (reach >= to - EPS) return null;
+  return germany.some((g) => g.fromKm < to && g.toKm > from) ? Math.max(0, reach) : null;
 }
 
 export function round(n: number, digits: number): number {

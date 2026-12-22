@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../settings";
-import { baseline, buildPlans, greedyPlan, noStopNeeded } from "./plan";
+import { baseline, buildPlans, greedyPlan, noStopNeeded, runsDryInGermany } from "./plan";
 import { noonBetween, viennaTime } from "./time";
 import type { Candidate, PlanInput } from "./types";
 
@@ -132,5 +132,40 @@ describe("12:00 price rule", () => {
     expect(noonBetween(lookup, viennaTime(2026, 11, 21, 12, 20))).toBe(true);
     expect(noonBetween(lookup, viennaTime(2026, 11, 21, 11, 50))).toBe(false);
     expect(noonBetween(viennaTime(2026, 11, 21, 12, 5), viennaTime(2026, 11, 21, 18, 0))).toBe(false);
+  });
+});
+
+describe("long stretches in Germany", () => {
+  // Tank 48 L at 7.2 L/100 km: 667 km, 617 km above the reserve. The last Austrian station is at km 290.
+  const austria = [station("S50", 50, 1.5), station("S120", 120, 1.52), station("S200", 200, 1.54), station("S260", 260, 1.56), station("S290", 290, 1.7)];
+
+  it("keeps the last stop for a station the destination can be reached from", () => {
+    const p = greedyPlan(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), 1);
+    expect("stops" in p && p.stops[p.stops.length - 1].station.id).toBe("S290");
+  });
+
+  it("settles for less than half a tank when the last station is too far behind", () => {
+    const p = greedyPlan(input({ routeKm: 800, rangeNowKm: 150, arrival: "half", candidates: austria }), 1);
+    expect("stops" in p && p.stops.length).toBeGreaterThan(0);
+  });
+
+  it("does not fail or add a tiny stop when the last station would only top up", () => {
+    const candidates = [station("Cheap", 5, 1.5), station("Border", 10, 1.7)];
+    const p = greedyPlan(input({ routeKm: 150, rangeNowKm: 120, arrival: "full", candidates }), 1);
+    expect("stops" in p && p.stops.map((s) => s.station.id)).toEqual(["Cheap"]);
+  });
+
+  it("finds where the car runs dry, and only blames Germany for its own stretch", () => {
+    const germany = [{ fromKm: 295, toKm: 1000 }];
+    expect(runsDryInGermany(input({ routeKm: 1000, rangeNowKm: 150, candidates: austria }), germany)).toBeCloseTo(906.7, 0);
+    expect(runsDryInGermany(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), germany)).toBeNull();
+    expect(runsDryInGermany(input({ routeKm: 1000, rangeNowKm: 60, candidates: austria }), germany)).toBeNull(); // stuck before km 50, in Austria
+  });
+
+  it("must reach the first Austrian station when starting in Germany", () => {
+    const germany = [{ fromKm: 0, toKm: 140 }];
+    const candidates = [station("Border", 145, 1.6)];
+    expect(runsDryInGermany(input({ rangeNowKm: 180, candidates }), germany)).toBeCloseTo(130);
+    expect(runsDryInGermany(input({ rangeNowKm: 200, candidates }), germany)).toBeNull();
   });
 });

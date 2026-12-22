@@ -46,14 +46,14 @@ afterEach(() => {
 });
 
 describe("GoogleRouting", () => {
-  it("reads distance, timing, endpoints and the Austria check from the route", async () => {
+  it("reads distance, timing, endpoints and the countries from the route", async () => {
     stubFetch(() => routeResponse);
     const r = await new GoogleRouting().computeRoute({ placeId: "a", label: "Salzburg" }, { placeId: "b" }, new Date());
     expect(r.distanceKm).toBe(300);
     expect(r.origin).toMatchObject({ label: "Salzburg", lat: 47.81 });
     expect(r.destination.label).toBe("Destination");
     expect(r.secondsAtKm(150)).toBeCloseTo(6000); // traffic spread evenly
-    expect(r.withinAustria).toBe(true);
+    expect(r.countries).toEqual({ germany: [], elsewhere: false });
     expect(calls[0].body).not.toHaveProperty("departureTime"); // "now" is sent as no time
   });
 
@@ -96,7 +96,7 @@ describe("GoogleRouting", () => {
 });
 
 describe("GooglePlaces", () => {
-  it("maps place predictions and limits to Austria", async () => {
+  it("maps place predictions and limits to Austria and Germany", async () => {
     stubFetch(() => ({
       suggestions: [
         { placePrediction: { placeId: "p1", structuredFormat: { mainText: { text: "Salzburg Hbf" }, secondaryText: { text: "Salzburg, Austria" } } } },
@@ -105,6 +105,6 @@ describe("GooglePlaces", () => {
     }));
     const s = await new GooglePlaces().suggest("salz", "0b5c1e1e-1111-4a4a-9b9b-123456789abc");
     expect(s).toEqual([{ placeId: "p1", primary: "Salzburg Hbf", secondary: "Salzburg, Austria" }]);
-    expect(calls[0].body).toMatchObject({ includedRegionCodes: ["at"], sessionToken: "0b5c1e1e-1111-4a4a-9b9b-123456789abc" });
+    expect(calls[0].body).toMatchObject({ includedRegionCodes: ["at", "de"], sessionToken: "0b5c1e1e-1111-4a4a-9b9b-123456789abc" });
   });
 });

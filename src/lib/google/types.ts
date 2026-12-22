@@ -1,3 +1,4 @@
+import type { RouteCountries } from "../countries";
 import type { LatLng } from "../geo";
 
 /**
@@ -19,8 +20,7 @@ export type Route = {
   durationSec: number;
   /** Seconds from departure to reach `km` along the route. */
   secondsAtKm: (km: number) => number;
-  /** False if any part of the route leaves Austria. */
-  withinAustria: boolean;
+  countries: RouteCountries;
 };
 
 export type DetourQuery = { id: string; position: LatLng; routeKm: number };

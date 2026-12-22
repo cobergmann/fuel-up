@@ -87,10 +87,10 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
 
   let body: ReactNode;
   switch (result.kind) {
-    case "outside-austria":
+    case "outside-area":
       body = (
-        <Outcome title="Austria only, for now" action={change}>
-          The fastest route from {result.from} to {result.to} leaves Austria, so we can’t plan it yet. Trips through Germany are coming next.
+        <Outcome title="Austria and Germany only, for now" action={change}>
+          The fastest route from {result.from} to {result.to} runs through another country, so we can’t plan it yet.
         </Outcome>
       );
       break;
@@ -98,6 +98,15 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
       body = (
         <Outcome title="No stop needed">
           You arrive with about <span className="font-mono font-semibold text-ink">{result.arriveRangeKm}</span> km of range left.
+          {result.noAustrianStation && " No Austrian station is on your way, and we don’t have German prices, so we can’t suggest where to fill up more."}
+        </Outcome>
+      );
+      break;
+    case "dry-in-germany":
+      body = (
+        <Outcome title="You’d need to refuel in Germany" action={change}>
+          About <span className="font-mono font-semibold text-ink">{result.atKm}</span> km into the trip you’d be down to your last{" "}
+          <span className="font-mono font-semibold text-ink">{result.reserveKm}</span> km of range, before the next Austrian station or your destination. We only have Austrian prices, so we can’t plan this one.
         </Outcome>
       );
       break;
@@ -143,8 +152,16 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
                 <strong className="font-semibold">{result.baseline.name}</strong> at about{" "}
                 <span className="font-mono font-semibold">{perLitre(result.baseline.price)}/L</span>{result.baseline.estimated && "*"}.
               </p>
-              {result.baseline.estimated && <p className="hint mx-5 mt-1">* Estimate. This station doesn’t publish its price.</p>}
+              {result.baseline.estimated && <p className="hint mx-5 mt-1">
+                * Estimate. {result.baseline.german ? "Germany’s average price, from the EU Weekly Oil Bulletin." : "This station doesn’t publish its price."}
+              </p>}
             </>
+          )}
+          {result.trip.germanyKm > 0 && (
+            <p className={`mx-5 mt-3 text-[13px] leading-[1.4] ${result.germanyCheaper ? "rounded bg-warn px-3 py-2 font-medium" : "text-muted"}`}>
+              About {result.trip.germanyKm} km of this trip are in Germany. We only suggest Austrian stations, and make sure the tank lasts.
+              {result.germanyCheaper && " Right now fuel is cheaper on average in Germany, so filling up there may cost less."}
+            </p>
           )}
           {result.departureNotice && (
             <p className="mx-5 mt-3 rounded bg-warn px-3 py-2 text-[13px] leading-[1.4] font-medium">

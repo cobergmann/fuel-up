@@ -1,6 +1,6 @@
 # Fuel Up
 
-Plans the cheapest fuel stops for a car trip within Austria, before departure, and shows the saving against stopping at the next station after the low-fuel warning.
+Plans the cheapest fuel stops in Austria for a car trip, before departure, and shows the saving against stopping at the next station after the low-fuel warning.
 
 Stack: Next.js (TypeScript) on Vercel, Supabase (Postgres + PostGIS + Auth), Google Routes API and Places Autocomplete, E-Control fuel prices, OpenStreetMap stations.
 
@@ -21,6 +21,10 @@ npm test
 - `src/lib/stations/`: E-Control prices, opening hours, station matching and the master list
 - `supabase/migrations/`: run in order in the Supabase SQL Editor
 - `scripts/import-osm.ts`: OpenStreetMap import into the station master list
+
+## Germany
+
+Trips may start, end or pass through Germany, but stops are only ever in Austria: we have no German prices, and Austria's average was lower in about 99% of weeks since 2005 (EU Weekly Oil Bulletin). The planner treats Germany as a stretch without stations. A trip is refused only if the car would drop below the safety reserve there. If waiting for the fuel warning would mean stopping in Germany, the saving is measured against Germany's average price (`src/lib/stations/bulletin.ts`). Routes through any other country are refused.
 
 ## Station data
 

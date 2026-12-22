@@ -8,7 +8,7 @@ const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"
 
 export const metadata: Metadata = {
   title: "Fuel Stop",
-  description: "The cheapest fuel stops for your trip within Austria, and what they save.",
+  description: "The cheapest fuel stops in Austria for your trip, and what they save.",
 };
 
 export const viewport: Viewport = { themeColor: "#f5f5f2", width: "device-width", initialScale: 1 };

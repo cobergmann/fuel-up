@@ -207,7 +207,7 @@ export function PlanApp({ cars, live }: Props) {
         <button type="button" onClick={plan} disabled={!ready} className="btn-primary">
           Plan my stops <ArrowRight />
         </button>
-        <p className="hint text-center">Austrian roads only for now.</p>
+        <p className="hint text-center">Stops are in Austria. Trips can start, end or pass through Germany.</p>
       </div>
     </main>
   );

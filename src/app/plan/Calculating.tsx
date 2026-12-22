@@ -28,7 +28,7 @@ export function Calculating({ header, progress, onCancel }: { header: HeaderInfo
   const at = (done: boolean, started: boolean): Step["state"] => (done ? "done" : started ? "active" : "todo");
 
   const steps: Step[] = [
-    { label: route ? "Route found" : "Finding route", detail: route ? `${route.distanceKm} km${route.withinAustria ? ", all within Austria" : ""}` : undefined, state: at(!!route, true) },
+    { label: route ? "Route found" : "Finding route", detail: route ? `${route.distanceKm} km${route.germanyKm ? `, ${route.germanyKm} km of it in Germany` : ", all within Austria"}` : undefined, state: at(!!route, true) },
     {
       label: need ? (need.stopNeeded ? "Fuel needed" : "No stop needed") : "Working out fuel",
       detail: need ? `About ${need.litresNow} L in the tank${need.stopNeeded ? `, ${need.litresNeeded} L more needed` : ""}` : undefined,

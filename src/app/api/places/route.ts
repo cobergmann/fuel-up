@@ -1,7 +1,7 @@
 import { placesProvider } from "@/lib/google";
 import { supabaseServer } from "@/lib/supabase/server";
 
-/** Address suggestions for start and destination, limited to Austria. */
+/** Address suggestions for start and destination, limited to Austria and Germany. */
 export async function GET(request: Request) {
   const supabase = await supabaseServer();
   const {

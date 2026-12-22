@@ -1,6 +1,6 @@
 import "server-only";
 import { decode } from "@googlemaps/polyline-codec";
-import { routeWithinAustria } from "../austria";
+import { routeCountries } from "../countries";
 import { cumulativeKm, pointAtKm, type LatLng } from "../geo";
 import { mapLimited } from "../stations/econtrol";
 import type { DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
@@ -143,7 +143,7 @@ export class GoogleRouting implements RoutingProvider {
       distanceKm,
       durationSec,
       secondsAtKm: (km) => trafficAt(Math.min(Math.max(km, 0), distanceKm)),
-      withinAustria: routeWithinAustria(points),
+      countries: routeCountries(points, distanceKm),
     };
     routeExtras.set(route, { staticSecondsAtKm: staticAt, cum, geomPerRouteKm: (cum[cum.length - 1] || distanceKm) / distanceKm });
     return route;
@@ -216,7 +216,7 @@ export class GooglePlaces implements PlacesProvider {
     if (q.length < 3) return [];
     const data = await post<AutocompleteResponse>(AUTOCOMPLETE_URL, {
       input: q,
-      includedRegionCodes: ["at"],
+      includedRegionCodes: ["at", "de"],
       languageCode: "en",
       ...(/^[A-Za-z0-9_-]{1,36}$/.test(sessionToken) ? { sessionToken } : {}),
     });
