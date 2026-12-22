@@ -27,6 +27,8 @@ class FakeLive implements RoutingProvider {
   readonly kind = "google" as const;
   readonly onRouteSlackKm = 0.3;
   measured: string[] = [];
+  /** Seconds per km: 60 = a 60 km/h road, 30 = a 120 km/h motorway. */
+  constructor(private secPerKm = 60) {}
   async computeRoute(): Promise<Route> {
     const distanceKm = 74.4;
     return {
@@ -34,8 +36,8 @@ class FakeLive implements RoutingProvider {
       destination: { placeId: "b", label: "B", ...points[points.length - 1] },
       points,
       distanceKm,
-      durationSec: distanceKm * 36,
-      secondsAtKm: (km) => km * 36,
+      durationSec: distanceKm * this.secPerKm,
+      secondsAtKm: (km) => km * this.secPerKm,
       withinAustria: true,
     };
   }
@@ -51,24 +53,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const plan = (routing: RoutingProvider): Promise<PlanResult> =>
+  runPlan(
+    {
+      fromPlaceId: "a",
+      toPlaceId: "b",
+      departure: new Date(),
+      rangeKm: 100,
+      arrival: "full",
+      car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 },
+    },
+    routing,
+    DEFAULT_SETTINGS,
+    () => {},
+  );
+
 describe("runPlan with a live route", () => {
   it("counts stations beside the road on the driving side as on the route, and measures only what can win", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify(econtrol), { status: 200 }));
     const routing = new FakeLive();
-    const result: PlanResult = await runPlan(
-      {
-        fromPlaceId: "a",
-        toPlaceId: "b",
-        departure: new Date(),
-        rangeKm: 100,
-        arrival: "full",
-        car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 },
-      },
-      routing,
-      DEFAULT_SETTINGS,
-      () => {},
-    );
+    const result = await plan(routing);
 
+    // Only the off-route station cheaper than the baseline is measured.
     expect(routing.measured).toEqual(["3"]);
     // Warning at 30 km: the baseline is the first on-route station after it, not a fallback.
     expect(result.kind).toBe("plans");
@@ -76,5 +82,13 @@ describe("runPlan with a live route", () => {
       expect(result.baseline?.name).toBe("OnRoute");
       expect(result.plans[0].stops[0].name).toBe("CheapOff");
     }
+  });
+
+  it("on a motorway, a station beside the road outside a service area is not on the route", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(econtrol), { status: 200 }));
+    const routing = new FakeLive(30);
+    await plan(routing);
+    // No on-route station, so no baseline cap: the two cheapest priced stations in the window.
+    expect(routing.measured.sort()).toEqual(["1", "3"]);
   });
 });
