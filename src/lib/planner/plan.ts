@@ -143,7 +143,7 @@ export function greedyPlan(input: PlanInput, detourLimitMin: number): Plan | Pla
   return {
     detourLimitMin,
     stops,
-    minutesAdded: round(stops.reduce((a, s) => a + s.station.detourMin, 0), 0),
+    minutesAdded: round(stops.reduce((a, s) => a + s.station.detourMin, 0), 1),
     litres,
     cost,
     saved: null,

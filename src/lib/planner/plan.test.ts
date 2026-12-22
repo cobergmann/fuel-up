@@ -66,6 +66,11 @@ describe("greedyPlan", () => {
     expect(p.stops[0].litres).toBeLessThan(5);
   });
 
+  it("keeps a short on-route stop under one minute", () => {
+    const p = greedyPlan(input(), 1);
+    expect("stops" in p && p.minutesAdded).toBe(0.5);
+  });
+
   it("reports no station when nothing priced is in range", () => {
     const p = greedyPlan(input({ candidates: [station("far", 200, 1.5)] }), 5);
     expect(p).toEqual({ kind: "no-station", atKm: 0 });
