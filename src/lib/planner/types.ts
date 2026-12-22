@@ -36,6 +36,8 @@ export type PlanInput = {
   car: Car;
   rangeNowKm: number;
   arrival: ArrivalLevel;
+  /** Euros the driver buys per stop, or null to fill the tank. */
+  amountEur: number | null;
   /** Priced, open-or-not stations along the reachable route with their detours. */
   candidates: Candidate[];
   settings: Settings;
@@ -49,6 +51,8 @@ export type Stop = {
   eta: Date;
   mayRise: boolean;
   mightBeClosed: boolean;
+  /** Buys less than the minimum per stop: the trip can't be planned without it. */
+  small: boolean;
 };
 
 export type Plan = {
@@ -58,6 +62,8 @@ export type Plan = {
   litres: number;
   cost: number;
   saved: number | null;
+  /** Saving against the usual price, less the value of fuel missing from the arrival wish. For comparing plans. */
+  score: number;
 };
 
 export type BaselineStation = {

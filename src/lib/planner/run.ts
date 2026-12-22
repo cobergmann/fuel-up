@@ -39,6 +39,8 @@ export type TripRequest = {
   departure: Date;
   rangeKm: number;
   arrival: ArrivalLevel;
+  /** Euros to buy per stop; fills the tank when null or left out. */
+  amountEur?: number | null;
   car: { name: string; fuel: FuelType; tankL: number; consumption: number };
 };
 
@@ -60,6 +62,7 @@ export type StopView = {
   closesAt: string | null;
   mayRise: boolean;
   mightBeClosed: boolean;
+  small: boolean;
 };
 
 export type PlanView = {
@@ -76,9 +79,12 @@ export type BaselineView = { name: string; price: number; estimated: boolean; ge
 
 export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; germanyKm: number };
 
+/** The values behind a result, to explain it. */
+export type RulesView = { minStopL: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
+
 export type PlanResult =
-  | { kind: "no-saving"; trip: TripView; baseline: BaselineView }
-  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean }
+  | { kind: "no-saving"; trip: TripView; baseline: BaselineView; rules: RulesView }
+  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; amountTooLow: boolean; rules: RulesView }
   | { kind: "no-stop"; trip: TripView; arriveRangeKm: number; noAustrianStation?: boolean }
   | { kind: "dry-in-germany"; trip: TripView; atKm: number; reserveKm: number }
   | { kind: "outside-area"; from: string; to: string }
@@ -151,6 +157,7 @@ export async function runPlan(
     car: { tankL: req.car.tankL, consumption: req.car.consumption },
     rangeNowKm: req.rangeKm,
     arrival: req.arrival,
+    amountEur: req.amountEur ?? null,
     candidates: [],
     settings,
   };
@@ -376,14 +383,22 @@ export async function runPlan(
   );
 
   // 7. Plans.
-  const { plans, failure, noSaving } = buildPlans(input, base);
+  const { plans, failure, noSaving, amountTooLow } = buildPlans(input, base);
   const baselineView: BaselineView | null = base && {
     name: base.stops[0].station.name,
     price: base.price,
     estimated: base.estimated,
     german: base.stops[0].station.german ?? false,
   };
-  if (noSaving && baselineView) return { kind: "no-saving", trip, baseline: baselineView };
+  const rules: RulesView = {
+    minStopL: settings.minStopL,
+    extraStopEur: settings.extraStopEur,
+    minPlanGapEur: settings.minPlanGapEur,
+    safetyReserveKm: settings.safetyReserveKm,
+    maxStops: settings.maxStops,
+    maxDetourMin: Math.max(...settings.detourLimitsMin),
+  };
+  if (noSaving && baselineView) return { kind: "no-saving", trip, baseline: baselineView, rules };
   if (!plans.length && germany.length) {
     // The tank lasts; only the wish to arrive fuller can't be met, as no Austrian station is on the way.
     const arriveKm = req.rangeKm - route.distanceKm;
@@ -420,6 +435,7 @@ export async function runPlan(
       closesAt: s.station.opening(s.eta).closesAt?.toISOString() ?? null,
       mayRise: s.mayRise,
       mightBeClosed: s.mightBeClosed,
+      small: s.small,
     })),
     mapsUrl: mapsUrl(route.origin, route.destination, p.stops.map((s) => s.station)),
   });
@@ -432,5 +448,7 @@ export async function runPlan(
     pricesCheckedAt: priceLookup.toISOString(),
     departureNotice: req.departure.getTime() - Date.now() > settings.departureNoticeMin * 60_000,
     germanyCheaper: averages !== null && averages.germany <= averages.austria,
+    amountTooLow: amountTooLow ?? false,
+    rules,
   };
 }

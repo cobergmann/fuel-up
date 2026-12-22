@@ -15,12 +15,16 @@ npm test
 
 ## Layout
 
-- `src/lib/settings.ts`: PRD backend settings, overridable via `FUEL_*` env vars
+- `src/lib/settings.ts`: loads the planning values from the database (`planner_settings`, `user_settings`); technical limits have `FUEL_*` env vars
 - `src/lib/vehicles.ts`: supported car models (tank, typical consumption)
-- `src/lib/planner/`: plan calculation (greedy stop picker, baseline, plan selection, 12:00 price rule), pure and unit-tested
+- `src/lib/planner/`: plan calculation (best stop combination, baseline, plan selection, 12:00 price rule), pure and unit-tested
 - `src/lib/stations/`: E-Control prices, opening hours, station matching and the master list
 - `supabase/migrations/`: run in order in the Supabase SQL Editor
 - `scripts/import-osm.ts`: OpenStreetMap import into the station master list
+
+## Stops
+
+The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least 12 L, which each user can change for themselves (a fixed amount overrides it), and each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. 12 L and €3 are product choices, not measured Austrian behaviour. The results page explains these limits. Change the shared values in the `planner_settings` table; the next plan uses them.
 
 ## Germany
 
