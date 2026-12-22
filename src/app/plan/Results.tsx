@@ -1,12 +1,19 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { PlanResult, PlanView, RulesView } from "@/lib/planner/run";
+import type { NoStationReason, PlanResult, PlanView, RulesView } from "@/lib/planner/run";
 import { MIN_TOP_UP_L } from "@/lib/planner/plan";
 import { clock, euro, litres, perLitre } from "./format";
 import { TripHeader, type HeaderInfo } from "./TripHeader";
 
 type Props = { header: HeaderInfo; result: PlanResult; live: boolean; onBack: () => void; onRetry: () => void };
+
+const NO_STATION: Record<NoStationReason, { title: string; why: (r: RulesView) => string }> = {
+  none: { title: "No station with a price within your range", why: () => "E-Control shows no price for any station you can reach on this route." },
+  closed: { title: "Stations within your range will be closed", why: () => "Every station with a price that you can reach is closed when you’d get there." },
+  detour: { title: "No station close enough to your route", why: (r) => `There are open stations within your range, but we found none we can fit in: they add more than ${r.maxDetourMin} minutes of driving, or leave too little fuel to go on.` },
+  "too-far": { title: "We can’t fit in enough fuel stops", why: (r) => `Even with ${r.maxStops} stops, you’d arrive with less than ${r.safetyReserveKm} km of range left.` },
+};
 
 const WORDS = ["No", "One", "Two", "Three", "Four"];
 
@@ -31,7 +38,7 @@ function MapsButton({ href, primary }: { href: string; primary: boolean }) {
   );
 }
 
-function PlanCard({ plan, best, live, fullWithinKm }: { plan: PlanView; best: boolean; live: boolean; /** Set when the driver wants a full tank on arrival. */ fullWithinKm: number | null }) {
+function PlanCard({ plan, best, live, rules, fullWithinKm }: { rules: RulesView; plan: PlanView; best: boolean; live: boolean; /** Set when the driver wants a full tank on arrival. */ fullWithinKm: number | null }) {
   return (
     <article className={`overflow-hidden rounded-md border bg-white ${best ? "border-green ring-1 ring-green" : "border-line-strong"}`}>
       <div className="flex items-stretch border-b border-line">
@@ -63,6 +70,10 @@ function PlanCard({ plan, best, live, fullWithinKm }: { plan: PlanView; best: bo
           {s.topUp && plan.stops[i + 1] && (
             <p className="mx-4 mt-2 text-[13px] leading-[1.4] font-semibold">Top up only: enough to reach {plan.stops[i + 1].name}, where you fill up for less.</p>
           )}
+          {s.belowReserveKm !== null && (
+            <Warn>You get here with about {s.belowReserveKm} km of range left, less than the {rules.safetyReserveKm} km we normally keep in reserve. We found no better stop before that.</Warn>
+          )}
+          {s.longDetour && <Warn>This detour is longer than the {rules.maxDetourMin} minutes we normally accept. We found no closer stop that works.</Warn>}
           {s.mightBeClosed && s.closesAt && <Warn>Closes {clock(s.closesAt)}. Might be shut when you arrive.</Warn>}
           {s.mayRise && <Warn>Price may rise before you get there</Warn>}
         </div>
@@ -84,8 +95,8 @@ function HowWeChose({ rules: r }: { rules: RulesView }) {
         <li>We fill the tank at every stop. If a cheaper station comes after a dearer one, we may add one more plan: buy just enough to reach the cheaper one with your reserve intact (at least {MIN_TOP_UP_L} L), then fill up there.</li>
         <li>If you want to arrive with a full tank, we look for the last stop within {r.fullTankWithinKm} km of your destination, and suggest it even if it saves nothing.</li>
         <li>An extra stop has to save you €{r.extraStopEur} more, on the same litres. We plan {r.maxStops} at most.</li>
-        <li>You always keep {r.safetyReserveKm} km of range in reserve.</li>
-        <li>A single stop adds up to {r.maxDetourMin} minutes of driving, and any other plan has to save at least €{r.minPlanGapEur}.</li>
+        <li>We keep {r.safetyReserveKm} km of range in reserve. We only use some of it to reach a station when no other plan works, and tell you when we do.</li>
+        <li>A single stop adds up to {r.maxDetourMin} minutes of driving, or more if you’d have no stop otherwise. Any other plan has to save at least €{r.minPlanGapEur}.</li>
       </ul>
       <p className="mt-2">These limits are our own judgement, not statistics.</p>
     </details>
@@ -150,11 +161,13 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
       break;
     case "no-station":
       body = (
-        <Outcome title="No priced station is open within your range"
+        <Outcome title={NO_STATION[result.reason].title}
           action={result.nearest && <a href={result.nearest.mapsUrl} target="_blank" rel="noopener noreferrer" className="btn-outline h-11">Open in Google Maps</a>}>
+          {NO_STATION[result.reason].why(result.rules)}{" "}
+          {result.arriveRangeKm !== null && <>Without a stop you’d arrive with about <span className="font-mono font-semibold text-ink">{result.arriveRangeKm}</span> km of range left. </>}
           {result.nearest
-            ? <>Refuel at the nearest one on your route: {result.nearest.name}, <span className="font-mono font-semibold text-ink">{result.nearest.km}</span> km ahead.</>
-            : "Refuel at the next station on your route."}
+            ? <>The next open station on your route is {result.nearest.name}, about <span className="font-mono font-semibold text-ink">{result.nearest.km}</span> km from your start.</>
+            : result.reason !== "too-far" && "If you can, refuel before you set off."}
         </Outcome>
       );
       break;
@@ -220,7 +233,7 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
             </p>
           )}
           <div className="mx-5 mt-5 flex flex-col gap-3">
-            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} fullWithinKm={result.trip.arriveFull ? result.rules.fullTankWithinKm : null} />)}
+            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} rules={result.rules} fullWithinKm={result.trip.arriveFull ? result.rules.fullTankWithinKm : null} />)}
           </div>
           <HowWeChose rules={result.rules} />
           <p className="mx-5 mt-4 mb-5 text-xs leading-[1.45] text-muted">

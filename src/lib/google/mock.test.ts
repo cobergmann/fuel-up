@@ -26,8 +26,9 @@ describe("mock Google providers", () => {
       ],
       new Date(),
     );
-    expect(d.get("on")).toBeLessThan(1);
-    expect(d.get("off")!).toBeGreaterThan(d.get("on")!);
+    expect(d.get("on")).toEqual({ min: 0.5, km: 0 });
+    expect(d.get("off")!.min).toBeGreaterThan(1);
+    expect(d.get("off")!.km).toBeGreaterThan(1);
   });
 
   it("suggests places by text", async () => {
