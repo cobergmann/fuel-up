@@ -4,14 +4,15 @@ import { MockPlaces, MockRouting } from "./mock";
 describe("mock Google providers", () => {
   it("routes Salzburg to Vienna within Austria", async () => {
     const r = await new MockRouting().computeRoute({ placeId: "mock:salzburg-hbf" }, { placeId: "mock:wien-westbahnhof" }, new Date());
-    expect(r.withinAustria).toBe(true);
+    expect(r.countries.germany).toEqual([]);
     expect(r.distanceKm).toBeGreaterThan(280);
     expect(r.distanceKm).toBeLessThan(320);
   });
 
-  it("rejects Salzburg to Innsbruck, which runs through Germany", async () => {
+  it("sends Salzburg to Innsbruck through Germany", async () => {
     const r = await new MockRouting().computeRoute({ placeId: "mock:salzburg-hbf" }, { placeId: "mock:innsbruck-hbf" }, new Date());
-    expect(r.withinAustria).toBe(false);
+    expect(r.countries.elsewhere).toBe(false);
+    expect(r.countries.germany).toHaveLength(1);
   });
 
   it("gives larger detours to stations further off the route", async () => {

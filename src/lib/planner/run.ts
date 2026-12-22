@@ -3,11 +3,12 @@ import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../ge
 import type { Endpoint, RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import { EControlError, mapLimited, stationsNear, type EControlStation } from "../stations/econtrol";
+import { averagePrices } from "../stations/bulletin";
 import { boxAround, linkEControl, type Linked, type MasterStation } from "../stations/link";
 import { openingFromHours, type HoursEntry } from "../stations/opening";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
-import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, round } from "./plan";
+import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, round, runsDryInGermany } from "./plan";
 import type { ArrivalLevel, BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
@@ -23,6 +24,8 @@ const FAST_ROAD_KMH = 90;
 /** Off-route stations measured per stretch of route: the cheapest ones. */
 const WINDOW_KM = 10;
 const MEASURE_PER_WINDOW = 2;
+/** Where a driver could stop in Germany, for the baseline: we don't know the real stations. */
+const GERMAN_STATION_EVERY_KM = 10;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
 const NEARBY_PRICED = 5;
 const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map((day) => ({ day, from: "00:00", to: "24:00" }));
@@ -40,7 +43,7 @@ export type TripRequest = {
 };
 
 export type PlanEvent =
-  | { type: "route"; distanceKm: number; from: string; to: string; withinAustria: boolean }
+  | { type: "route"; distanceKm: number; from: string; to: string; germanyKm: number }
   | { type: "need"; litresNow: number; litresNeeded: number; stopNeeded: boolean }
   | { type: "prices"; done: number; total: number }
   | { type: "detours"; stations: number }
@@ -69,13 +72,16 @@ export type PlanView = {
   mapsUrl: string;
 };
 
-export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number };
+export type BaselineView = { name: string; price: number; estimated: boolean; german: boolean };
+
+export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; germanyKm: number };
 
 export type PlanResult =
-  | { kind: "no-saving"; trip: TripView; baseline: { name: string; price: number; estimated: boolean } }
-  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: { name: string; price: number; estimated: boolean } | null; pricesCheckedAt: string; departureNotice: boolean }
-  | { kind: "no-stop"; trip: TripView; arriveRangeKm: number }
-  | { kind: "outside-austria"; from: string; to: string }
+  | { kind: "no-saving"; trip: TripView; baseline: BaselineView }
+  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean }
+  | { kind: "no-stop"; trip: TripView; arriveRangeKm: number; noAustrianStation?: boolean }
+  | { kind: "dry-in-germany"; trip: TripView; atKm: number; reserveKm: number }
+  | { kind: "outside-area"; from: string; to: string }
   | { kind: "no-station"; trip: TripView; nearest: { name: string; km: number; mapsUrl: string } | null }
   | { kind: "source-down"; source: "prices" | "route" }
   | { kind: "timeout" };
@@ -113,10 +119,13 @@ export async function runPlan(
     console.error("route failed", e);
     return { kind: "source-down", source: "route" };
   }
-  emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, withinAustria: route.withinAustria });
+  const { germany, elsewhere } = route.countries;
+  const germanyKm = round(germany.reduce((a, g) => a + g.toKm - g.fromKm, 0), 0);
+  emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, germanyKm });
 
-  // 2. Country check.
-  if (!route.withinAustria) return { kind: "outside-austria", from: route.origin.label, to: route.destination.label };
+  // 2. Country check. Stretches in Germany are crossed on Austrian fuel: we have no German prices,
+  // and Austria is nearly always cheaper. Whether the tank lasts is checked with the plans.
+  if (elsewhere) return { kind: "outside-area", from: route.origin.label, to: route.destination.label };
 
   const trip: TripView = {
     from: route.origin.label,
@@ -125,6 +134,7 @@ export async function runPlan(
     departure: req.departure.toISOString(),
     carName: req.car.name,
     rangeKm: req.rangeKm,
+    germanyKm,
   };
 
   // Planner works in route km. A mock route's geometry is shorter than its road distance,
@@ -158,7 +168,13 @@ export async function runPlan(
   // 4. Candidate stations along the part of the route the car can reach with up to maxStops fills.
   const reachKm = Math.min(route.distanceKm, req.rangeKm + settings.maxStops * (req.car.tankL / c));
   const queryPoints: { lat: number; lng: number }[] = [];
-  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) queryPoints.push(pointAtKm(route.points, km / scale, cum));
+  const inGermanyAt = (km: number) => germany.some((g) => km > g.fromKm && km < g.toKm);
+  const queryKms: number[] = [];
+  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) if (!inGermanyAt(km)) queryKms.push(km);
+  // Both ends of each German stretch, for the last stations before it and the first after it.
+  for (const km of germany.flatMap((g) => [g.fromKm, g.toKm])) if (km > 0 && km < route.distanceKm && km <= reachKm) queryKms.push(km);
+  for (const km of queryKms) queryPoints.push(pointAtKm(route.points, km / scale, cum));
+  const averagesPromise = germany.length ? averagePrices(req.car.fuel) : Promise.resolve(null);
   emit({ type: "prices", done: 0, total: queryPoints.length });
 
   const found = new Map<number, Found>();
@@ -240,8 +256,20 @@ export async function runPlan(
       .sort((a, b) => a.km - b.km)
       .slice(0, NEARBY_PRICED)
       .map((x) => x.price);
-  const baselineFrom = (detours: Map<string, number>) => {
+  const averages = await averagesPromise;
+  const german: BaselineStation[] = germany.flatMap((g) => {
     const list: BaselineStation[] = [];
+    for (let km = g.fromKm; km < g.toKm; km += GERMAN_STATION_EVERY_KM)
+      list.push({ id: `de:${Math.round(km)}`, name: "a station in Germany", routeKm: km, price: averages?.germany ?? 0, estimated: true, german: true });
+    return list;
+  });
+  // Without the German average, a baseline that stops in Germany has no price: no comparison then.
+  const baselineOf = (detours: Map<string, number>) => {
+    const b = computeBaseline(input, baselineFrom(detours));
+    return !averages && b?.stops.some((s) => s.station.german) ? null : b;
+  };
+  const baselineFrom = (detours: Map<string, number>) => {
+    const list: BaselineStation[] = [...german];
     for (const x of near) {
       const d = detours.get(String(x.s.id));
       if (d === undefined || d >= settings.onRouteDetourMin) continue;
@@ -268,7 +296,7 @@ export async function runPlan(
   for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, ON_ROUTE_STOP_MIN);
   let offRoute = near.filter((x) => !onRoute(x));
   if (live) {
-    const cap = computeBaseline(input, baselineFrom(detours))?.price ?? Infinity;
+    const cap = baselineOf(detours)?.price ?? Infinity;
     const windows = new Map<number, typeof offRoute>();
     for (const x of offRoute.filter((x) => x.s.price !== null && x.s.price < cap)) {
       const w = Math.floor(x.routeKm / WINDOW_KM);
@@ -314,8 +342,7 @@ export async function runPlan(
   input.candidates = candidates;
 
   // 6. Baseline, now with every measured detour known.
-  const baselineStations = baselineFrom(detours);
-  const base = computeBaseline(input, baselineStations);
+  const base = baselineOf(detours);
 
   // Diagnostics for checking a plan against reality (Vercel → Logs, search "plan-debug").
   // Every station near the route that could be on it: where it is, its detour and price.
@@ -350,8 +377,19 @@ export async function runPlan(
 
   // 7. Plans.
   const { plans, failure, noSaving } = buildPlans(input, base);
-  if (noSaving && base) {
-    return { kind: "no-saving", trip, baseline: { name: base.stops[0].station.name, price: base.price, estimated: base.estimated } };
+  const baselineView: BaselineView | null = base && {
+    name: base.stops[0].station.name,
+    price: base.price,
+    estimated: base.estimated,
+    german: base.stops[0].station.german ?? false,
+  };
+  if (noSaving && baselineView) return { kind: "no-saving", trip, baseline: baselineView };
+  if (!plans.length && germany.length) {
+    // The tank lasts; only the wish to arrive fuller can't be met, as no Austrian station is on the way.
+    const arriveKm = req.rangeKm - route.distanceKm;
+    if (arriveKm >= settings.safetyReserveKm) return { kind: "no-stop", trip, arriveRangeKm: round(arriveKm, 0), noAustrianStation: true };
+    const atKm = runsDryInGermany(input, germany);
+    if (atKm !== null) return { kind: "dry-in-germany", trip, atKm: round(atKm, 0), reserveKm: settings.safetyReserveKm };
   }
   if (!plans.length) {
     const atKm = failure?.atKm ?? 0;
@@ -390,8 +428,9 @@ export async function runPlan(
     kind: "plans",
     trip,
     plans: sorted.map(view),
-    baseline: base ? { name: base.stops[0].station.name, price: base.price, estimated: base.estimated } : null,
+    baseline: baselineView,
     pricesCheckedAt: priceLookup.toISOString(),
     departureNotice: req.departure.getTime() - Date.now() > settings.departureNoticeMin * 60_000,
+    germanyCheaper: averages !== null && averages.germany <= averages.austria,
   };
 }

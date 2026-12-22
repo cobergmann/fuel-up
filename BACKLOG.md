@@ -4,7 +4,7 @@ Items agreed as out of scope for the MVP, in rough priority order.
 
 ## Next after MVP launch
 
-- **Germany.** Plan trips that run through or into Germany (including Austrian trips via the Deutsches Eck). Needs a German price source (e.g. Tankerkönig/MTS-K) added to the station matching.
+- **German prices.** Trips through, from and to Germany work on Austrian fuel only. Recommending German stations needs a paid price source (Tankerkönig's free key allows one request a minute); postponed until there is traction in Austria.
 - **German translation.** The MVP is English only.
 - **Password reset.** Out of the MVP; needs an email provider.
 

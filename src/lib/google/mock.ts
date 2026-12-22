@@ -1,9 +1,10 @@
 /**
  * Mock Google providers for development (GOOGLE_MODE=mock). They make no network calls,
  * so dev work never touches the Google bill. Routes are straight lines between known
- * Austrian places with a road factor; detours come from each station's distance off the line.
+ * places with a road factor; detours come from each station's distance off the line.
  * Numbers are plausible, not real: use them for UI and flow work, not to judge plan quality.
  */
+import { inGermany, routeCountries } from "../countries";
 import { cumulativeKm, haversineKm, interpolate, projectOntoPolyline, type LatLng } from "../geo";
 import type { DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
 
@@ -21,6 +22,8 @@ export const MOCK_PLACES: MockPlace[] = [
   { placeId: "mock:wels-hbf", primary: "Wels Hauptbahnhof", secondary: "Bahnhofstraße 22, 4600 Wels", lat: 48.1658, lng: 14.0265 },
   { placeId: "mock:innsbruck-hbf", primary: "Innsbruck Hauptbahnhof", secondary: "Südtiroler Platz 7, 6020 Innsbruck", lat: 47.2632, lng: 11.4008 },
   { placeId: "mock:bregenz", primary: "Bregenz Bahnhof", secondary: "Bahnhofstraße 25, 6900 Bregenz", lat: 47.5031, lng: 9.7368 },
+  { placeId: "mock:muenchen-hbf", primary: "München Hauptbahnhof", secondary: "Bayerstraße 10A, 80335 München, Germany", lat: 48.1402, lng: 11.5583 },
+  { placeId: "mock:hamburg-hbf", primary: "Hamburg Hauptbahnhof", secondary: "Hachmannplatz 16, 20099 Hamburg, Germany", lat: 53.5528, lng: 10.0067 },
 ];
 
 const ROAD_FACTOR = 1.25;
@@ -36,9 +39,10 @@ function place(ref: PlaceRef): MockPlace {
 
 /**
  * Real fastest routes between western Austria (Tyrol, Vorarlberg) and Salzburg or further east
- * run through Germany. The mock reproduces that so the rejection path can be tested.
+ * run through Germany. The mock reproduces that by going via Rosenheim.
  */
-function leavesAustria(a: LatLng, b: LatLng): boolean {
+const ROSENHEIM: LatLng = { lat: 47.8564, lng: 12.1225 };
+function viaRosenheim(a: LatLng, b: LatLng): boolean {
   const west = (p: LatLng) => p.lng < 12.3;
   const eastOfDeutschesEck = (p: LatLng) => p.lng > 12.9;
   return (west(a) && eastOfDeutschesEck(b)) || (west(b) && eastOfDeutschesEck(a));
@@ -53,9 +57,14 @@ export class MockRouting implements RoutingProvider {
   async computeRoute(origin: PlaceRef, destination: PlaceRef, _departure: Date): Promise<Route> {
     const a = place(origin);
     const b = place(destination);
-    const straight = haversineKm(a, b);
-    const n = Math.max(2, Math.ceil(straight));
-    const points = Array.from({ length: n + 1 }, (_, i) => interpolate(a, b, i / n));
+    const abroad = inGermany(a, 0) || inGermany(b, 0);
+    const via = !abroad && viaRosenheim(a, b);
+    const line = (p: LatLng, q: LatLng) => {
+      const n = Math.max(2, Math.ceil(haversineKm(p, q)));
+      return Array.from({ length: n + 1 }, (_, i) => interpolate(p, q, i / n));
+    };
+    const points = via ? [...line(a, ROSENHEIM), ...line(ROSENHEIM, b).slice(1)] : line(a, b);
+    const straight = cumulativeKm(points)[points.length - 1];
     const distanceKm = straight * ROAD_FACTOR;
     const durationSec = (distanceKm / AVG_KMH) * 3600;
     return {
@@ -65,7 +74,9 @@ export class MockRouting implements RoutingProvider {
       distanceKm,
       durationSec,
       secondsAtKm: (km) => (Math.min(Math.max(km, 0), distanceKm) / AVG_KMH) * 3600,
-      withinAustria: !leavesAustria(a, b),
+      // Straight lines cut across borders that real roads do not, so other countries are ignored,
+      // and Germany counts only where the real route goes there.
+      countries: { germany: abroad || via ? routeCountries(points, distanceKm).germany : [], elsewhere: false },
     };
   }
 

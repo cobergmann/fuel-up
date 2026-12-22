@@ -70,12 +70,12 @@ export function AddressSearch({ field, live, onPick, onClose }: Props) {
             aria-controls="suggestions"
             aria-activedescendant={shown[active] ? `opt-${active}` : undefined}
             autoComplete="off"
-            placeholder="Address or place in Austria"
+            placeholder="Address in Austria or Germany"
             className="field-input"
           />
         </div>
       </div>
-      <p className="field-label mx-5 mt-5">Places in Austria</p>
+      <p className="field-label mx-5 mt-5">Places in Austria and Germany</p>
       <ul id="suggestions" role="listbox" aria-label="Address suggestions" className="mx-5 mt-2 border-t border-line">
         {shown.map((s, i) => (
           <li key={s.placeId} id={`opt-${i}`} role="option" aria-selected={i === active} className="border-b border-line">
