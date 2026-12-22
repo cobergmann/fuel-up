@@ -95,6 +95,44 @@ describe("runPlan with a live route", () => {
   });
 });
 
+describe("runPlan with incomplete E-Control data", () => {
+  const stub = (body: unknown) => vi.stubGlobal("fetch", async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200 }));
+
+  it("plans around a broken record, names what is missing, and logs both", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const cheap = station(3, "", 14.65, 1, 1.5);
+    stub([econtrol[0], { ...cheap, location: { latitude: cheap.location.latitude, longitude: 14.65 } }, { id: 99, name: "Nowhere" }]);
+    const r = await plan(new FakeLive());
+    expect(r).toMatchObject({ kind: "plans", plans: [{ stops: [{ name: "Unnamed station", address: "Address not available" }] }] });
+    expect(JSON.stringify(r)).not.toMatch(/undefined|null null/);
+    const logged = JSON.parse(warn.mock.calls[0][1]);
+    expect(logged).toMatchObject([
+      { id: "3", skipped: false, problems: ["no name", "no street", "no postcode", "no town"] },
+      { id: "99", skipped: true },
+    ]);
+  });
+
+  it("says there are no prices, not that there is no station", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    stub([econtrol[3], econtrol[4]]);
+    expect(await plan(new FakeLive())).toMatchObject({ kind: "no-prices", tankLasts: false });
+    expect(await plan(new FakeLive(), { rangeKm: 200, arriveFull: true })).toMatchObject({ kind: "no-prices", tankLasts: true });
+    expect(error.mock.calls[0][0]).toBe("econtrol-no-prices");
+    // No usable record at all, and no list at all.
+    stub([{ id: 99 }]);
+    expect(await plan(new FakeLive())).toMatchObject({ kind: "no-prices" });
+    stub("<html>");
+    expect(await plan(new FakeLive())).toMatchObject({ kind: "no-prices" });
+  });
+
+  it("logs an outage", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response("busy", { status: 503 }));
+    expect(await plan(new FakeLive())).toMatchObject({ kind: "source-down", source: "prices" });
+    expect(String(error.mock.calls[0][1])).toContain("503: busy");
+  });
+});
+
 describe("runPlan with a top-up", () => {
   it("measures a dear station in reach, lists the top-up second and calls it the cheapest", async () => {
     // Range 60 km, so 10 km usable. The dear station at km 6 is off the route and dearer than the usual price.

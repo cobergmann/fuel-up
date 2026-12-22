@@ -165,6 +165,29 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
         </Outcome>
       );
       break;
+    case "no-prices":
+      body = (
+        <Outcome title="No fuel prices for this trip right now" action={change}>
+          E-Control, our price source, isn’t giving us a usable price for any station along your route, so we can’t compare them. That’s not caused by your trip details, and we can’t say when prices will be back.{" "}
+          {result.tankLasts ? "Your tank lasts to your destination without a stop." : "You’ll need fuel on the way, so plan a stop at a station you know."}
+        </Outcome>
+      );
+      break;
+    case "failed":
+      body = (
+        <Outcome title="We couldn’t plan this trip" action={change}>
+          Something went wrong on our side, not with what you entered. Trying the same trip again probably won’t help until we’ve fixed it. The error is in our logs under reference{" "}
+          <span className="font-mono font-semibold text-ink">{result.reference}</span>.
+        </Outcome>
+      );
+      break;
+    case "connection-lost":
+      body = (
+        <Outcome title="The connection dropped" action={retry}>
+          It was lost before your plan was ready. Check your internet connection and try again.
+        </Outcome>
+      );
+      break;
     case "timeout":
       body = <Outcome title="This took longer than usual" action={retry}>No plan finished within a minute. Try again.</Outcome>;
       break;
