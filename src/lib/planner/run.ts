@@ -12,6 +12,14 @@ import type { ArrivalLevel, BaselineStation, Candidate, Plan, PlanInput } from "
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
 const MAX_OFF_ROUTE_KM = 3;
+/** Live routes: a station this close on the driving side is on the route. */
+const BESIDE_ROAD_KM = 0.1;
+/** A motorway service area's pumps can sit this far from the carriageway. */
+const SERVICE_AREA_KM = 0.5;
+/** Extra driving minutes for a station on the route (in and out, no detour). */
+const ON_ROUTE_STOP_MIN = 0.5;
+/** An off-route station is measured only if no on-route station this close is as cheap. */
+const DOMINANCE_KM = 15;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
 const NEARBY_PRICED = 5;
 const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map((day) => ({ day, from: "00:00", to: "24:00" }));
@@ -186,29 +194,45 @@ export async function runPlan(
   }
 
   const project = <T extends { lat: number; lng: number }>(s: T) => {
-    const { alongKm, offKm } = projectOntoPolyline(s, route.points, cum);
-    return { s, offKm, routeKm: alongKm * scale };
+    const { alongKm, offKm, side } = projectOntoPolyline(s, route.points, cum);
+    return { s, offKm, side, routeKm: alongKm * scale };
   };
+  type Near = { s: EControlStation | MasterStation; offKm: number; side: "left" | "right"; routeKm: number };
+
+  // "On the route": a live route follows the real road, so a station right beside it on the
+  // driving side (right-hand traffic) is a stop of well under a minute; no detour to measure.
+  // Measured point-to-point detours put even motorway service stations at 2–5 minutes, which
+  // left the baseline without any station on the route. The mock route is a straight line,
+  // so it keeps measuring every station.
+  const live = routing.kind === "google";
+  const motorwayOf = (x: Near) => ("motorway" in x.s ? x.s.motorway : (linked.get(x.s.id)?.motorway ?? false));
+  const onRoute = (x: Near) =>
+    live && x.side === "right" && x.offKm <= (motorwayOf(x) ? SERVICE_AREA_KM : BESIDE_ROAD_KM);
+
   const near = [...found.values()]
     .map(project)
-    // Unpriced stations only count for the baseline, which uses stations on the route; measuring
-    // detours to the others would cost Route Matrix elements for nothing.
-    .filter((x) => x.offKm <= (x.s.price !== null ? MAX_OFF_ROUTE_KM : routing.onRouteSlackKm) && x.routeKm < route.distanceKm);
-  // OpenStreetMap-only stations matter only if they could be "on the route" for the baseline.
-  const osmNear = osmOnly.map(project).filter((x) => x.offKm <= routing.onRouteSlackKm && x.routeKm < route.distanceKm);
+    // Unpriced stations only count for the baseline, which uses stations on the route.
+    .filter((x) => x.routeKm < route.distanceKm && (x.s.price !== null ? x.offKm <= MAX_OFF_ROUTE_KM : live ? onRoute(x) : x.offKm <= routing.onRouteSlackKm));
+  // OpenStreetMap-only stations matter only if they are on the route, for the baseline.
+  const osmNear = osmOnly.map(project).filter((x) => x.routeKm < route.distanceKm && (live ? onRoute(x) : x.offKm <= routing.onRouteSlackKm));
 
-  // 5. Detours.
+  // 5. Detours. On-route stations get a fixed short stop. Off the route, only priced stations
+  // are measured, and only if no on-route station within DOMINANCE_KM is as cheap: such a
+  // station could never win, and each measurement costs two Route Matrix elements.
   emit({ type: "detours", stations: near.length + osmNear.length });
-  let detours: Map<string, number>;
+  const detours = new Map<string, number>();
+  for (const x of near) if (onRoute(x)) detours.set(String(x.s.id), ON_ROUTE_STOP_MIN);
+  for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, ON_ROUTE_STOP_MIN);
+  const onRoutePriced = near.filter((x) => onRoute(x) && x.s.price !== null);
+  const toMeasure = [
+    ...near
+      .filter((x) => !onRoute(x))
+      .filter((x) => !live || !onRoutePriced.some((o) => Math.abs(o.routeKm - x.routeKm) <= DOMINANCE_KM && o.s.price! <= x.s.price!))
+      .map((x) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+    ...osmNear.filter((x) => !onRoute(x)).map((x) => ({ id: `osm:${x.s.id}`, position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+  ];
   try {
-    detours = await routing.detours(
-      route,
-      [
-        ...near.map((x) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
-        ...osmNear.map((x) => ({ id: `osm:${x.s.id}`, position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
-      ],
-      req.departure,
-    );
+    if (toMeasure.length) for (const [id, min] of await routing.detours(route, toMeasure, req.departure)) detours.set(id, min);
   } catch (e) {
     console.error("detours failed", e);
     return { kind: "source-down", source: "route" };
@@ -282,6 +306,8 @@ export async function runPlan(
           n: (e.x.s.name ?? "").slice(0, 28),
           km: round(e.x.routeKm, 1),
           off: round(e.x.offKm, 2),
+          side: e.x.side[0],
+          on: onRoute(e.x),
           d: detours.get(e.id) ?? null,
           p: e.price,
           mw: e.mw,
