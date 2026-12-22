@@ -383,3 +383,48 @@ describe("long stretches in Germany", () => {
     expect(runsDryInGermany(input({ rangeNowKm: 200, candidates }), germany)).toBeNull();
   });
 });
+
+describe("when no plan keeps to every limit", () => {
+  // The logged trip that got no stop: 300 km of range, 253.4 km to drive, JET 1.9 km past the reserve.
+  const logged = [
+    station("Schindele", 225.1, null, 0.5),
+    station("TK", 226, 1.769, 16.5),
+    station("DISK", 235.9, 1.713, 11.2),
+    station("BayWa", 236.7, 1.698, 11),
+    station("Diskont", 248.4, 1.683, 9),
+    station("JET", 251.9, 1.688, 2.2),
+  ];
+  const relaxed = (over: Partial<PlanInput>) => buildPlans(input(over), null, true);
+
+  it("uses some of the reserve to reach a station", () => {
+    const trip = { routeKm: 253.4, rangeNowKm: 300, candidates: logged };
+    expect(buildPlans(input(trip), null)).toMatchObject({ plans: [], failure: { kind: "no-station" } });
+    expect(relaxed(trip).plans).toMatchObject([{ stops: [{ station: { id: "JET" }, arriveKm: 48.1 }] }]);
+  });
+
+  it("finds a stop when the car starts below the reserve", () => {
+    expect(relaxed({ rangeNowKm: 30, candidates: [station("Near", 2, 1.7)] }).plans).toMatchObject([{ stops: [{ station: { id: "Near" }, arriveKm: 28 }] }]);
+  });
+
+  it("keeps as much of the reserve as it can, and never plans past an empty tank", () => {
+    const candidates = [station("Early", 60, 1.8), station("Late", 95, 1.4)];
+    // The second plan tops up at Early to reach Late.
+    expect(relaxed({ candidates }).plans.map((p) => p.stops[0].station.id)).toEqual(["Early", "Early"]);
+    expect(relaxed({ candidates: [station("Out", 101, 1.4)] })).toMatchObject({ plans: [], failure: { kind: "no-station" } });
+  });
+
+  it("takes a long detour before the last of the reserve, but not on it", () => {
+    const far = station("Far", 40, 1.7, 12);
+    expect(relaxed({ candidates: [far, station("Late", 95, 1.4)] }).plans[0].stops[0].station.id).toBe("Far");
+    expect(relaxed({ candidates: [station("Far", 95, 1.7, 12)] }).plans).toEqual([]);
+  });
+
+  it("changes nothing when a plan keeps to the limits", () => {
+    expect(relaxed({})).toEqual(buildPlans(input(), null));
+  });
+
+  it("still arrives at the destination with the reserve", () => {
+    // 48 L last 667 km: a stop at km 10 leaves 27 km at the end.
+    expect(relaxed({ routeKm: 650, candidates: [station("A", 10, 1.7)] }).plans).toEqual([]);
+  });
+});

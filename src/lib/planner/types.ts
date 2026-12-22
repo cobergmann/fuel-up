@@ -50,6 +50,8 @@ export type Stop = {
   mightBeClosed: boolean;
   /** Buys just enough to reach the next, cheaper stop. Every other stop fills the tank. */
   topUp: boolean;
+  /** Range left on arrival, km. Below the safety reserve only when no other plan works. */
+  arriveKm: number;
 };
 
 export type Plan = {

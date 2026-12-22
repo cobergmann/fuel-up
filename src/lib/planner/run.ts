@@ -8,7 +8,7 @@ import { boxAround, linkEControl, type Linked, type MasterStation } from "../sta
 import { openingFromHours, type HoursEntry } from "../stations/opening";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
-import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, planValue, round, runsDryInGermany } from "./plan";
+import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, needsFuel, noStopNeeded, planValue, round, runsDryInGermany } from "./plan";
 import type { BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
@@ -28,6 +28,8 @@ const MEASURE_PER_WINDOW = 2;
 const MEASURE_AT_END = 4;
 /** When the trip needs fuel: stations measured within the range left now, whatever they cost. One may be the only way to a cheaper one. */
 const MEASURE_IN_REACH = 2;
+/** When no plan keeps to the limits: further stations measured, the ones closest to the route. */
+const MEASURE_WHEN_STUCK = 8;
 /** Where a driver could stop in Germany, for the baseline: we don't know the real stations. */
 const GERMAN_STATION_EVERY_KM = 10;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
@@ -67,6 +69,10 @@ export type StopView = {
   mightBeClosed: boolean;
   /** Buys just enough to reach the next stop, instead of filling up. */
   topUp: boolean;
+  /** Range left on arrival, km, when that is less than the safety reserve. */
+  belowReserveKm: number | null;
+  /** The detour is longer than we normally accept. */
+  longDetour: boolean;
 };
 
 export type PlanView = {
@@ -88,13 +94,20 @@ export type TripView = { from: string; to: string; distanceKm: number; departure
 /** The values behind a result, to explain it. */
 export type RulesView = { fullTankWithinKm: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
 
+/**
+ * Why no stop works, looking at the stations with a price that the car can still get to:
+ * there are none; all are closed on arrival; the open ones are too far off the route; or
+ * stations are not the problem, but the destination is too far from the last one.
+ */
+export type NoStationReason = "none" | "closed" | "detour" | "too-far";
+
 export type PlanResult =
   | { kind: "no-saving"; trip: TripView; baseline: BaselineView; rules: RulesView }
   | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; rules: RulesView }
   | { kind: "no-stop"; trip: TripView; arriveRangeKm: number; noFinalStation?: boolean }
   | { kind: "dry-in-germany"; trip: TripView; atKm: number; reserveKm: number }
   | { kind: "outside-area"; from: string; to: string }
-  | { kind: "no-station"; trip: TripView; nearest: { name: string; km: number; mapsUrl: string } | null }
+  | { kind: "no-station"; trip: TripView; reason: NoStationReason; rules: RulesView; /** Range left at the destination without a stop, km. Null if the car doesn't get there. */ arriveRangeKm: number | null; nearest: { name: string; km: number; mapsUrl: string } | null }
   | { kind: "source-down"; source: "prices" | "route" }
   /** E-Control answers, but without one usable price. tankLasts: the car gets there without a stop. */
   | { kind: "no-prices"; trip: TripView; tankLasts: boolean }
@@ -117,6 +130,11 @@ export function mapsUrl(origin: Endpoint, destination: Endpoint, stops: { lat: n
   if (!destination.placeId.startsWith("mock:")) params.set("destination_place_id", destination.placeId);
   if (stops.length) params.set("waypoints", stops.map(ll).join("|"));
   return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+/** Where the tank is empty: with the range left now, or after filling up at `atKm`. */
+function emptyAtKm(input: PlanInput, atKm: number): number {
+  return atKm > 0 ? atKm + input.car.tankL / litresPerKm(input) : input.rangeNowKm;
 }
 
 export async function runPlan(
@@ -351,8 +369,12 @@ export async function runPlan(
   for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, ON_ROUTE_STOP_MIN);
   let offRoute = near.filter((x) => !onRoute(x));
   const cheapestFirst = (a: (typeof near)[number], b: (typeof near)[number]) => a.s.price! - b.s.price! || a.offKm - b.offKm;
-  const pricedAndOpen = (x: (typeof near)[number]) =>
-    x.s.price !== null && openingOf(x.s)(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open;
+  /** Null when no source has opening hours. */
+  const openOnArrival = (x: Near) => {
+    if (!("hours" in x.s) || (!x.s.hours.length && linked.get(x.s.id)?.osmOpeningHours !== "24/7")) return null;
+    return openingOf(x.s)(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open;
+  };
+  const pricedAndOpen = (x: (typeof near)[number]) => x.s.price !== null && openOnArrival(x) === true;
   const lastStopStations = (list: (typeof near)[number][]) => {
     const open = list.filter(pricedAndOpen);
     const close = open.filter((x) => route.distanceKm - x.routeKm <= settings.fullTankWithinKm);
@@ -376,8 +398,9 @@ export async function runPlan(
     for (const list of windows.values()) for (const x of list.sort(cheapestFirst).slice(0, MEASURE_PER_WINDOW)) measure.add(x);
     offRoute = [...measure];
   }
+  const query = (x: (typeof near)[number]) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm });
   const toMeasure = [
-    ...offRoute.map((x) => ({ id: String(x.s.id), position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
+    ...offRoute.map(query),
     ...osmNear.filter((x) => !onRoute(x)).map((x) => ({ id: `osm:${x.s.id}`, position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
   ];
   try {
@@ -393,7 +416,7 @@ export async function runPlan(
 
   emit({ type: "comparing" });
   // Every candidate is a station E-Control lists right now, so a recommended stop always exists.
-  const candidates: Candidate[] = near
+  const candidatesNow = (): Candidate[] => near
     .filter((x) => detours.has(String(x.s.id)))
     .map((x) => {
       const link = linked.get(x.s.id);
@@ -410,25 +433,54 @@ export async function runPlan(
         opening: openingOf(x.s),
       };
     });
-  input.candidates = candidates;
+  input.candidates = candidatesNow();
 
   // 6. Baseline, now with every measured detour known.
-  const base = baselineOf(detours);
+  let base = baselineOf(detours);
+
+  // 7. Plans.
+  let built = buildPlans(input, base);
+  if (built.failure && needsFuel(input)) {
+    // Only the cheapest stations were measured. Before giving up a limit, or the trip, also try the
+    // ones closest to the route between where the car gets stuck and where its tank is empty.
+    const { atKm } = built.failure;
+    const extra = near
+      .filter((x) => !detours.has(String(x.s.id)) && x.routeKm > atKm && x.routeKm <= emptyAtKm(input, atKm) && pricedAndOpen(x))
+      .sort((a, b) => a.offKm - b.offKm)
+      .slice(0, MEASURE_WHEN_STUCK);
+    try {
+      if (extra.length) for (const [id, min] of await routing.detours(route, extra.map(query), req.departure)) detours.set(id, min);
+    } catch (e) {
+      // The stations measured before may still give a plan.
+      console.error("extra detours failed", e);
+    }
+    input.candidates = candidatesNow();
+    base = baselineOf(detours);
+    built = buildPlans(input, base, true);
+  }
+  const { plans, failure, noSaving } = built;
+  const candidates = input.candidates;
 
   // Diagnostics for checking a plan against reality (Vercel → Logs, search "plan-debug").
-  // Every station near the route that could be on it: where it is, its detour and price.
+  // Every station near the route that could be on it or was measured: where it is, its detour, price and
+  // whether it is open on arrival (null: no hours known).
   const warnKm = Math.max(0, req.rangeKm - settings.lowFuelWarningKm);
   console.log(
     "plan-debug",
     JSON.stringify({
       routeKm: round(route.distanceKm, 1),
+      rangeKm: req.rangeKm,
       warnKm,
+      reserveKm: settings.safetyReserveKm,
+      arriveFull: req.arriveFull,
+      departure: req.departure.toISOString(),
+      outcome: plans.length ? plans.map((p) => p.stops.map((s) => ({ n: s.station.name, km: round(s.station.routeKm, 1), left: s.arriveKm }))) : noSaving ? "no-saving" : (failure ?? "none"),
       measured: detours.size,
       stations: [
         ...near.map((x) => ({ x, id: String(x.s.id), price: x.s.price, mw: linked.get(x.s.id)?.motorway ?? false })),
         ...osmNear.map((x) => ({ x, id: `osm:${x.s.id}`, price: null, mw: x.s.motorway })),
       ]
-        .filter((e) => e.x.offKm <= 1)
+        .filter((e) => e.x.offKm <= 1 || detours.has(e.id))
         .sort((a, b) => a.x.routeKm - b.x.routeKm)
         .map((e) => ({
           n: (e.x.s.name ?? "").slice(0, 28),
@@ -439,6 +491,7 @@ export async function runPlan(
           on: onRoute(e.x),
           d: detours.get(e.id) ?? null,
           p: e.price,
+          open: openOnArrival(e.x),
           mw: e.mw,
           osm: e.id.startsWith("osm:"),
         })),
@@ -446,8 +499,6 @@ export async function runPlan(
     }),
   );
 
-  // 7. Plans.
-  const { plans, failure, noSaving } = buildPlans(input, base);
   const baselineView: BaselineView | null = base && {
     name: base.stops[0].station.name,
     price: base.price,
@@ -472,11 +523,25 @@ export async function runPlan(
   }
   if (!plans.length) {
     const atKm = failure?.atKm ?? 0;
-    const next = [...candidates].filter((s) => s.detourMin < settings.onRouteDetourMin && s.routeKm >= atKm).sort((a, b) => a.routeKm - b.routeKm)[0];
+    const emptyKm = emptyAtKm(input, atKm);
+    const priced = near.filter((x) => x.s.price !== null && x.routeKm > atKm && x.routeKm <= emptyKm);
+    const reason: NoStationReason = priced.some(pricedAndOpen)
+      ? "detour"
+      : atKm > 0 && emptyKm >= route.distanceKm
+        ? "too-far"
+        : priced.length
+          ? "closed"
+          : "none";
+    const next = candidates
+      .filter((s) => s.detourMin < settings.onRouteDetourMin && s.routeKm >= atKm && s.routeKm <= emptyKm && s.opening(new Date(req.departure.getTime() + route.secondsAtKm(s.routeKm) * 1000)).open)
+      .sort((a, b) => a.routeKm - b.routeKm)[0];
     return {
       kind: "no-station",
       trip,
-      nearest: next ? { name: next.name, km: round(next.routeKm - atKm, 0), mapsUrl: mapsUrl(route.origin, route.destination, [next]) } : null,
+      reason,
+      rules,
+      arriveRangeKm: req.rangeKm >= route.distanceKm ? round(req.rangeKm - route.distanceKm, 0) : null,
+      nearest: next ? { name: next.name, km: round(next.routeKm, 0), mapsUrl: mapsUrl(route.origin, route.destination, [next]) } : null,
     };
   }
 
@@ -509,6 +574,8 @@ export async function runPlan(
       mayRise: s.mayRise,
       mightBeClosed: s.mightBeClosed,
       topUp: s.topUp,
+      belowReserveKm: s.arriveKm < settings.safetyReserveKm - 0.05 ? Math.floor(s.arriveKm) : null,
+      longDetour: s.station.detourMin > rules.maxDetourMin,
     })),
     lastStopKm: round(route.distanceKm - p.stops[p.stops.length - 1].station.routeKm, 0),
     mapsUrl: mapsUrl(route.origin, route.destination, p.stops.map((s) => s.station)),

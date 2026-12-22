@@ -239,3 +239,36 @@ describe("runPlan through Germany", () => {
     expect(await run(new FakeLive(60, { germany: [], elsewhere: true }), {})).toMatchObject({ kind: "outside-area" });
   });
 });
+
+describe("runPlan when no plan keeps to the limits", () => {
+  const stub = (stations: unknown[]) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(stations), { status: 200 }));
+  const closed = (s: ReturnType<typeof station>) => ({ ...s, openingHours: s.openingHours.map((h) => ({ ...h, to: "00:00" })) });
+
+  it("uses the reserve to reach a station, and says so", async () => {
+    stub([station(1, "InReserve", 14.6, 0.05, 1.7)]); // km 44.6; 60 km of range
+    const r = await plan(new FakeLive(), { rangeKm: 60 });
+    expect(r).toMatchObject({ kind: "plans", plans: [{ stops: [{ name: "InReserve", belowReserveKm: 15, longDetour: false }] }] });
+  });
+
+  it("measures the stations it had skipped before giving up a limit", async () => {
+    // The two cheapest are too far off by road; the dearest is not.
+    stub([station(1, "Cheap1", 14.3, 1, 1.5), station(2, "Cheap2", 14.31, 1, 1.51), station(3, "Dear", 14.32, 0.5, 1.8)]);
+    const routing = new FakeLive();
+    routing.detours = async (_r, list) => {
+      routing.measured.push(...list.map((s) => s.id));
+      return new Map(list.map((s) => [s.id, s.id === "3" ? 3 : 15]));
+    };
+    const r = await plan(routing);
+    expect(routing.measured).toEqual(["1", "2", "3"]);
+    expect(r).toMatchObject({ kind: "plans", plans: [{ stops: [{ name: "Dear", belowReserveKm: null, longDetour: false }] }] });
+  });
+
+  it("names the real reason when nothing works", async () => {
+    stub([closed(station(1, "Shut", 14.3, 0.05, 1.7))]);
+    expect(await plan(new FakeLive())).toMatchObject({ kind: "no-station", reason: "closed", arriveRangeKm: 26, nearest: null });
+    stub([station(1, "TooFar", 14.9, 0.05, 1.7)]);
+    expect(await plan(new FakeLive(), { rangeKm: 30 })).toMatchObject({ kind: "no-station", reason: "none", arriveRangeKm: null, nearest: null });
+    stub([station(1, "Start", 14.05, 0.05, 1.7)]);
+    expect(await plan(new FakeLive(), { car: { name: "Test", fuel: "petrol", tankL: 7, consumption: 7 } })).toMatchObject({ kind: "no-station", reason: "too-far" });
+  });
+});
