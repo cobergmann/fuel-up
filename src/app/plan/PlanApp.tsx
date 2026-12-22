@@ -5,16 +5,13 @@ import { useRef, useState } from "react";
 import { ArrowRight, ErrorText, Logo } from "@/components/ui";
 import type { Suggestion } from "@/lib/google/types";
 import type { PlanEvent, PlanResult } from "@/lib/planner/run";
-import type { ArrivalLevel } from "@/lib/planner/types";
 import { AddressSearch } from "./AddressSearch";
 import { Calculating, type Progress } from "./Calculating";
 import { Results } from "./Results";
 
 export type CarOption = { id: string; name: string; fuel: string };
 
-type Range = { min: number; max: number };
-
-type Props = { cars: CarOption[]; live: boolean; savedMinStopL: number; minStopRange: Range; amountRange: Range };
+type Props = { cars: CarOption[]; live: boolean };
 
 type View = { kind: "form" } | { kind: "search"; field: "from" | "to" } | { kind: "calculating" } | { kind: "result"; result: PlanResult };
 
@@ -36,7 +33,7 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function PlanApp({ cars, live, savedMinStopL, minStopRange, amountRange }: Props) {
+export function PlanApp({ cars, live }: Props) {
   const [view, setView] = useState<View>({ kind: "form" });
   const [from, setFrom] = useState<Suggestion | null>(null);
   const [to, setTo] = useState<Suggestion | null>(null);
@@ -44,19 +41,14 @@ export function PlanApp({ cars, live, savedMinStopL, minStopRange, amountRange }
   const [range, setRange] = useState("");
   const [leaving, setLeaving] = useState<"now" | "later">("now");
   const [when, setWhen] = useState("");
-  const [arrival, setArrival] = useState<ArrivalLevel>("none");
-  const [fill, setFill] = useState<"full" | "amount">("full");
-  const [amount, setAmount] = useState("");
-  const [minStop, setMinStop] = useState(String(savedMinStopL));
+  const [arriveFull, setArriveFull] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress>({});
   const abort = useRef<AbortController | null>(null);
 
   const car = cars.find((c) => c.id === carId)!;
   const rangeKm = Number(range);
-  const minStopL = Number(minStop);
-  const minStopOk = minStop !== "" && minStopL >= minStopRange.min && minStopL <= minStopRange.max;
-  const ready = from && to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "") && minStopOk && (fill === "full" || (Number(amount) >= amountRange.min && Number(amount) <= amountRange.max));
+  const ready = from && to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "");
 
   async function plan() {
     if (!ready) return;
@@ -77,9 +69,7 @@ export function PlanApp({ cars, live, savedMinStopL, minStopRange, amountRange }
           toLabel: to!.primary,
           carId,
           rangeKm,
-          arrival,
-          amountEur: fill === "full" ? null : Number(amount),
-          minStopL,
+          arriveFull,
           departure: leaving === "now" ? null : new Date(when).toISOString(),
         }),
       });
@@ -133,7 +123,14 @@ export function PlanApp({ cars, live, savedMinStopL, minStopRange, amountRange }
 
   const place = (field: "from" | "to", value: Suggestion | null) => (
     <div className="mx-5 mt-5 flex flex-col gap-1.5">
-      <span className="field-label">{field === "from" ? "From" : "To"}</span>
+      <span className="field-label flex items-center gap-1.5">
+        {field === "from" ? (
+          <svg width="10" height="12" viewBox="0 0 10 12" fill="none" aria-hidden="true"><circle cx="5" cy="6" r="3.9" stroke="var(--color-ink)" strokeWidth="2.2" /></svg>
+        ) : (
+          <svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1.5 1h8L7.7 4l1.8 3h-8z" fill="var(--color-green)" /><path d="M1.2 0.5v11.5" stroke="var(--color-ink)" strokeWidth="1.4" /></svg>
+        )}
+        {field === "from" ? "From" : "To"}
+      </span>
       <button type="button" onClick={() => setView({ kind: "search", field })}
         aria-label={value ? `${field === "from" ? "From" : "To"}: ${value.primary}. Change` : `Pick ${field === "from" ? "start" : "destination"}`}
         className="flex min-h-[52px] flex-col items-start justify-center border-b-[1.5px] border-ink pt-1 pb-1.5 text-left">
@@ -205,35 +202,13 @@ export function PlanApp({ cars, live, savedMinStopL, minStopRange, amountRange }
         )}
       </div>
 
-      <div className="mx-5 mt-5 flex flex-col gap-1.5">
-        <span className="field-label">Arrive with</span>
-        <Toggle label="Arrive with" value={arrival} onChange={setArrival} options={[["none", "Any amount"], ["half", "Half tank"], ["full", "Full tank"]]} />
-      </div>
-
-      <div className="mx-5 mt-5 flex flex-col gap-1.5">
-        <span className="field-label">At the pump</span>
-        <Toggle label="At the pump" value={fill} onChange={setFill} options={[["full", "Fill up"], ["amount", "Fixed amount"]]} />
-        {fill === "amount" && (
-          <>
-            <div className="mt-2 flex min-h-[52px] items-center gap-1.5 border-b-[1.5px] border-ink">
-              <span className="text-lg text-muted">€</span>
-              <input inputMode="numeric" aria-label="Euros per stop" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 3))}
-                placeholder="40" className="w-[4.5ch] border-0 bg-transparent p-0 font-mono text-lg font-medium outline-none" />
-              <span className="text-lg text-muted">per stop</span>
-            </div>
-            <span className="hint">€{amountRange.min} to €{amountRange.max}.</span>
-          </>
-        )}
-      </div>
-
-      <div className="mx-5 mt-5 flex flex-col gap-1.5">
-        <label htmlFor="min-stop" className="field-label">Smallest stop worth making</label>
-        <div className="flex min-h-[52px] items-center gap-1.5 border-b-[1.5px] border-ink">
-          <input id="min-stop" inputMode="numeric" value={minStop} onChange={(e) => setMinStop(e.target.value.replace(/\D/g, "").slice(0, 2))}
-            className="w-[4.5ch] border-0 bg-transparent p-0 font-mono text-lg font-medium outline-none" />
-          <span className="text-lg text-muted">litres</span>
-        </div>
-        <span className="hint">{minStopRange.min} to {minStopRange.max} L. We skip smaller stops where we can, and save your choice to your account.</span>
+      <div className="mx-5 mt-6 flex flex-col gap-1.5">
+        <label className="flex min-h-11 cursor-pointer items-center gap-3">
+          <input type="checkbox" checked={arriveFull} onChange={(e) => setArriveFull(e.target.checked)} aria-describedby="arrive-full-hint"
+            className="size-[21px] flex-none accent-green" />
+          <span className="text-lg font-medium">Arrive with a full tank</span>
+        </label>
+        <span id="arrive-full-hint" className="hint">We fill up at every stop. Tick this and we add a final stop before you arrive if the tank isn’t full by then.</span>
       </div>
 
       <div className="mx-5 mt-4"><ErrorText>{error}</ErrorText></div>

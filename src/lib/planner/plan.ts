@@ -12,50 +12,21 @@ export function litresNow(input: Pick<PlanInput, "car" | "rangeNowKm">): number 
   return (input.rangeNowKm * input.car.consumption) / 100;
 }
 
-/**
- * Litres wanted in the tank on arrival.
- * none: the safety reserve. half: half a tank (at least the reserve),
- * or as much as the last station allows if that is far behind (a destination in Germany).
- * full: as full as filling up at the last station before the destination allows,
- * since no tank can arrive 100% full.
- */
-export function arrivalTargetL(input: PlanInput, lastStationKm?: number): number {
-  const c = litresPerKm(input);
-  const reserve = input.settings.safetyReserveKm * c;
-  const km = lastStationKm ?? input.routeKm;
-  const fullAtLastStation = input.car.tankL - (input.routeKm - km) * c;
-  switch (input.arrival) {
-    case "none":
-      return reserve;
-    case "half":
-      return Math.max(Math.min(input.car.tankL / 2, fullAtLastStation), reserve);
-    case "full":
-      return Math.max(fullAtLastStation, reserve);
-  }
-}
-
-/** True when the trip plus the safety reserve (and arrival level) fit in the tank now. */
+/** True when the trip plus the safety reserve fit in the tank now, and the tank still counts as full on arrival if that is wanted. */
 export function noStopNeeded(input: PlanInput): boolean {
-  if (input.arrival !== "none") return false;
-  return litresNow(input) - input.routeKm * litresPerKm(input) >= arrivalTargetL(input) - EPS;
+  const { car, settings } = input;
+  const c = litresPerKm(input);
+  const arrive = litresNow(input) - input.routeKm * c;
+  // As full as after filling up at the edge of the area for the last stop.
+  const full = input.arriveFull ? car.tankL - settings.fullTankWithinKm * c : 0;
+  return arrive >= Math.max(settings.safetyReserveKm * c, full) - EPS;
 }
 
 function etaFor(input: PlanInput, km: number, detourShiftMin: number): Date {
   return addMinutes(new Date(input.departure.getTime() + input.secondsAtKm(km) * 1000), detourShiftMin);
 }
 
-/** How much a stop buys, and whether it may stay under the minimum. */
-export type Fill = {
-  /** Euros per stop, or null to fill the tank. */
-  amountEur: number | null;
-  /** Allow a stop under the minimum when the tank has no room for more. */
-  allowSmall: boolean;
-};
-
-const FILL_UP: Fill = { amountEur: null, allowSmall: false };
-
 /** Litres are planned in the 0.1 L steps we show. */
-const upTo01 = (l: number) => Math.ceil(l * 10 - EPS) / 10;
 const downTo01 = (l: number) => Math.floor(l * 10 + EPS) / 10;
 
 /**
@@ -79,14 +50,17 @@ function scoreOn(litres: number, p: { score: number; litres: number; cost: numbe
 
 /**
  * Step 6 of "How a plan is calculated": the best complete plan for one detour limit.
- * Searches every sequence of up to maxStops stations for the highest score: the saving against
- * the usual price, less the value of any fuel missing from the arrival wish. Each extra stop
- * has to earn extraStopEur more than the best plan with fewer stops, on the same litres.
- *
- * The last stop fills the tank (or buys the fixed amount). An earlier one does the same, or
- * buys just enough to reach a cheaper station, but never less than minStopL. A fixed amount below that is the driver's own choice.
+ * Searches every sequence of up to maxStops stations for the highest saving against the usual
+ * price. Every stop fills the tank. Each extra stop has to earn extraStopEur more than the best
+ * plan with fewer stops, on the same litres. The last stop is at most `lastStopWithinKm` before
+ * the destination.
  */
-export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usualPrice(input, null), fill = FILL_UP): Plan | PlanFailure {
+export function bestPlan(
+  input: PlanInput,
+  detourLimitMin: number,
+  usual = usualPrice(input, null),
+  lastStopWithinKm = input.arriveFull ? input.settings.fullTankWithinKm : Infinity,
+): Plan | PlanFailure {
   const { car, routeKm: D, settings } = input;
   const c = litresPerKm(input);
   const reserveL = settings.safetyReserveKm * c;
@@ -95,7 +69,6 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
   const pool = input.candidates
     .filter((s) => s.price !== null && s.detourMin <= detourLimitMin + EPS && s.routeKm < D)
     .sort((a, b) => a.routeKm - b.routeKm);
-  const targetL = arrivalTargetL(input, pool.length ? pool[pool.length - 1].routeKm : undefined);
 
   // Opening hours are slow to evaluate, and the same arrival times keep coming back.
   const openAt = new Map<string, boolean>();
@@ -113,15 +86,11 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
   /** The best plan with fewer stops than the ones being searched. */
   let fewer: Best | null = null;
   let best: Best | null = null;
-  const minLitres = (price: number) =>
-    fill.amountEur === null ? settings.minStopL : Math.min(settings.minStopL, upTo01(fill.amountEur / price));
-  const score = (i: number, litres: number) =>
-    litres * (usual - pool[i].price!) - usual * Math.max(0, minLitres(pool[i].price!) - litres);
-
   /** At station `i` with `at` litres left and `more` stops allowed after it. `sum` is the score of the stops so far. */
   const visit = (i: number, at: number, shift: number, more: number, sum: number, picked: Picked) => {
     const { price: p, routeKm: km, detourMin } = pool[i];
     const price = p!;
+    if (!more && D - km > lastStopWithinKm + EPS) return;
     const stopCost = fewer ? settings.extraStopEur * (picked.length + more + 1 - fewer.picked.length) : 0;
     // The most this could still reach: every litre there is room for, at the cheapest price ahead.
     const roomToEnd = car.tankL - at + (D - km) * c;
@@ -129,34 +98,30 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
     // Out of reach of the destination, even filling up at every stop left.
     if (km + ((more + 1) * (car.tankL - reserveL)) / c < D - EPS) return;
 
-    const room = downTo01(car.tankL - at);
-    const minL = minLitres(price);
-    if (room < 0.1 || (room < minL && !fill.allowSmall) || !isOpen(i, shift)) return;
-    const buy = fill.amountEur === null ? room : Math.min(room, upTo01(fill.amountEur / price));
+    const buy = downTo01(car.tankL - at);
+    if (buy < 0.1 || !isOpen(i, shift)) return;
+    const total = sum + buy * (usual - price);
+    const all = [...picked, { i, litres: buy }];
 
     if (!more) {
-      const arrive = at + buy - (D - km) * c;
-      if (arrive < reserveL - EPS) return;
-      const all = [...picked, { i, litres: buy }];
-      const total = {
-        score: sum + score(i, buy) - usual * Math.max(0, targetL - arrive),
-        litres: all.reduce((a, s) => a + s.litres, 0),
-        cost: all.reduce((a, s) => a + s.litres * pool[s.i].price!, 0),
+      if (at + buy - (D - km) * c < reserveL - EPS) return;
+      // To arrive full, count the fuel used after the last stop at its price too. Otherwise a dearer
+      // station a little earlier could win just because it leaves the tank emptier.
+      const after = input.arriveFull ? (D - km) * c : 0;
+      const done = {
+        score: total + after * (usual - price),
+        litres: all.reduce((a, s) => a + s.litres, after),
+        cost: all.reduce((a, s) => a + s.litres * pool[s.i].price!, after * price),
       };
-      const net = (fewer ? scoreOn(fewer.litres, total, usual) : total.score) - stopCost;
+      const net = (fewer ? scoreOn(fewer.litres, done, usual) : done.score) - stopCost;
       const minutes = shift + detourMin;
-      if (!best || net > best.net + EPS || (net > best.net - EPS && minutes < best.minutes - EPS)) best = { ...total, picked: all, net, minutes };
+      if (!best || net > best.net + EPS || (net > best.net - EPS && minutes < best.minutes - EPS)) best = { ...done, picked: all, net, minutes };
       return;
     }
     for (let j = i + 1; j < pool.length; j++) {
-      const leg = (pool[j].routeKm - km) * c;
-      const toReach = upTo01(leg + reserveL - at);
-      if (toReach > room + EPS) break;
-      const go = (litres: number) =>
-        visit(j, at + litres - leg, shift + detourMin, more - 1, sum + score(i, litres), [...picked, { i, litres }]);
-      if (toReach <= buy + EPS) go(buy);
-      const bridge = Math.max(minL, toReach);
-      if (fill.amountEur === null && bridge < room - EPS && pool[j].price! < price - EPS) go(bridge);
+      const left = at + buy - (pool[j].routeKm - km) * c;
+      if (left < reserveL - EPS) break;
+      visit(j, left, shift + detourMin, more - 1, total, all);
     }
   };
 
@@ -169,7 +134,7 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
     saved: null,
     score: total,
   });
-  if (start - D * c >= targetL - EPS) return plan([], 0);
+  if (noStopNeeded(input)) return plan([], 0);
 
   // Few stops first: a longer plan has to beat the best shorter one.
   for (let more = 0; more < settings.maxStops; more++) {
@@ -199,7 +164,6 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
       eta,
       mayRise: noonBetween(input.priceLookup, eta),
       mightBeClosed: closesAt !== null && closesAt.getTime() - eta.getTime() <= settings.closingWarningMin * 60_000,
-      small: litres < minLitres(station.price!) - EPS,
     };
   });
   return plan(stops, found.score);
@@ -221,14 +185,16 @@ function stuckAtKm(input: PlanInput, pool: Candidate[]): number {
 
 /**
  * Baseline (PRD, "Baseline"): drive until the low-fuel warning, then stop at the next
- * station on the route and fill the tank. Repeats if the warning comes again.
+ * station on the route and fill the tank. Repeats if the warning comes again. To arrive with a
+ * full tank, also fill up at the last station before the destination.
  * `stations` are the stations on the route (detour under 1 minute), priced or estimated.
  */
 export function baseline(input: PlanInput, stations: BaselineStation[]): Baseline | null {
   const { car, routeKm: D, settings } = input;
   const c = litresPerKm(input);
   const sorted = [...stations].filter((s) => s.routeKm < D).sort((a, b) => a.routeKm - b.routeKm);
-  const targetL = arrivalTargetL(input, sorted.length ? sorted[sorted.length - 1].routeKm : undefined);
+  const lastKm = sorted.length ? sorted[sorted.length - 1].routeKm : D;
+  const targetL = Math.max(settings.safetyReserveKm * c, input.arriveFull ? car.tankL - (D - lastKm) * c : 0);
 
   let pos = 0;
   let fuel = litresNow(input);
@@ -263,20 +229,17 @@ function summarise(stops: Baseline["stops"]): Baseline {
 }
 
 /**
- * One plan per detour limit. Keeps to the fixed amount and the minimum per stop if any limit
- * allows it: a stop under the minimum, then filling up instead of the fixed amount, are only
- * for trips that can't be planned otherwise.
+ * One plan per detour limit. To arrive with a full tank, the last stop has to be close to the
+ * destination. Where no plan manages that, the area doubles until one does: a stop further out
+ * beats none.
  */
-function plansPerLimit(input: PlanInput, usual: number): { results: (Plan | PlanFailure)[]; amountTooLow: boolean } {
-  const amounts = input.amountEur === null ? [null] : [input.amountEur, null];
-  let results: (Plan | PlanFailure)[] = [];
-  for (const amountEur of amounts) {
-    for (const allowSmall of [false, true]) {
-      results = input.settings.detourLimitsMin.map((limit) => bestPlan(input, limit, usual, { amountEur, allowSmall }));
-      if (results.some((r) => "stops" in r)) return { results, amountTooLow: amountEur !== input.amountEur };
-    }
-  }
-  return { results, amountTooLow: false };
+function plansPerLimit(input: PlanInput, usual: number): (Plan | PlanFailure)[] {
+  const all = (withinKm: number) => input.settings.detourLimitsMin.map((limit) => bestPlan(input, limit, usual, withinKm));
+  if (!input.arriveFull) return all(Infinity);
+  let withinKm = input.settings.fullTankWithinKm;
+  let results = all(withinKm);
+  while (withinKm < input.routeKm && !results.some((r) => "stops" in r)) results = all((withinKm *= 2));
+  return results;
 }
 
 /**
@@ -285,13 +248,14 @@ function plansPerLimit(input: PlanInput, usual: number): { results: (Plan | Plan
  * saves less than the minimum gap more than a plan with fewer added minutes. The baseline
  * counts as a plan with no added minutes, so a plan must save at least the gap against it.
  * `noSaving` is true when plans existed but none saved enough against the baseline.
+ * A driver who wants to arrive with a full tank gets the stop even if it saves nothing.
  * A baseline that stops in Germany never drops a plan: "just refuel as usual" would send the
  * driver to a German station, which is what the plan is there to avoid.
  */
-export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure; noSaving?: boolean; amountTooLow?: boolean } {
+export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure; noSaving?: boolean } {
   const { minPlanGapEur, extraStopEur } = input.settings;
   const usual = usualPrice(input, base);
-  const { results, amountTooLow } = plansPerLimit(input, usual);
+  const results = plansPerLimit(input, usual);
   const worthItsStops = (p: Plan) =>
     !results.some(
       (k) =>
@@ -312,7 +276,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
     const key = r.stops.map((s) => `${s.station.id}:${s.litres}`).join("|");
     if (plans.some((p) => p.stops.map((s) => `${s.station.id}:${s.litres}`).join("|") === key)) continue;
     r.saved = base ? round(r.litres * base.price - r.cost, 2) : null;
-    if (r.saved !== null && !germanBase && r.saved < minPlanGapEur) {
+    if (r.saved !== null && !germanBase && !input.arriveFull && r.saved < minPlanGapEur) {
       droppedByBaseline = true;
       continue;
     }
@@ -327,7 +291,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Pl
     );
     if (!beaten) kept.push(p);
   }
-  if (kept.length) return { plans: kept, amountTooLow };
+  if (kept.length) return { plans: kept };
   return droppedByBaseline ? { plans: [], noSaving: true } : { plans: [], failure };
 }
 

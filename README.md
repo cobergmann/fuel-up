@@ -15,7 +15,7 @@ npm test
 
 ## Layout
 
-- `src/lib/settings.ts`: loads the planning values from the database (`planner_settings`, `user_settings`); technical limits have `FUEL_*` env vars
+- `src/lib/settings.ts`: loads the planning values from the database (`planner_settings`); technical limits have `FUEL_*` env vars
 - `src/lib/vehicles.ts`: supported car models (tank, typical consumption)
 - `src/lib/planner/`: plan calculation (best stop combination, baseline, plan selection, 12:00 price rule), pure and unit-tested
 - `src/lib/stations/`: E-Control prices, opening hours, station matching and the master list
@@ -24,7 +24,11 @@ npm test
 
 ## Stops
 
-The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least 12 L, which each user can change for themselves (a fixed amount overrides it), and each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. 12 L and €3 are product choices, not measured Austrian behaviour. The results page explains these limits. Change the shared values in the `planner_settings` table; the next plan uses them.
+The planner compares complete plans of up to three stops. Every stop fills the tank. Each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres; €3 is a product choice, not measured Austrian behaviour.
+
+Drivers can tick "Arrive with a full tank". The last stop is then the cheapest one within 10 km of the destination that fits the plan, and is suggested even if it saves nothing. If no station that close works, the planner looks further out and says so. The 10 km (`full_tank_within_km`) is meant for rental cars: search summaries put Hertz Germany at 15 km and Dollar and Thrifty at 10 miles, and one comparison site says some Avis stations ask for 10 km. These were not checked against the contracts themselves, and many companies only say "near the return station".
+
+The results page explains these limits. Change the values in the `planner_settings` table; the next plan uses them.
 
 ## Germany
 
