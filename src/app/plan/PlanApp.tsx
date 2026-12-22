@@ -12,7 +12,7 @@ import { Results } from "./Results";
 
 export type CarOption = { id: string; name: string; fuel: string };
 
-type Props = { cars: CarOption[]; live: boolean; minStopEur: number };
+type Props = { cars: CarOption[]; live: boolean; savedMinStopEur: number; minStopRange: { min: number; max: number } };
 
 type View = { kind: "form" } | { kind: "search"; field: "from" | "to" } | { kind: "calculating" } | { kind: "result"; result: PlanResult };
 
@@ -34,7 +34,7 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function PlanApp({ cars, live, minStopEur }: Props) {
+export function PlanApp({ cars, live, savedMinStopEur, minStopRange }: Props) {
   const [view, setView] = useState<View>({ kind: "form" });
   const [from, setFrom] = useState<Suggestion | null>(null);
   const [to, setTo] = useState<Suggestion | null>(null);
@@ -45,13 +45,16 @@ export function PlanApp({ cars, live, minStopEur }: Props) {
   const [arrival, setArrival] = useState<ArrivalLevel>("none");
   const [fill, setFill] = useState<"full" | "amount">("full");
   const [amount, setAmount] = useState("");
+  const [minStop, setMinStop] = useState(String(savedMinStopEur));
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<Progress>({});
   const abort = useRef<AbortController | null>(null);
 
   const car = cars.find((c) => c.id === carId)!;
   const rangeKm = Number(range);
-  const ready = from && to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "") && (fill === "full" || Number(amount) >= minStopEur);
+  const minStopEur = Number(minStop);
+  const minStopOk = minStop !== "" && minStopEur >= minStopRange.min && minStopEur <= minStopRange.max;
+  const ready = from && to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "") && minStopOk && (fill === "full" || Number(amount) >= minStopEur);
 
   async function plan() {
     if (!ready) return;
@@ -74,6 +77,7 @@ export function PlanApp({ cars, live, minStopEur }: Props) {
           rangeKm,
           arrival,
           amountEur: fill === "full" ? null : Number(amount),
+          minStopEur,
           departure: leaving === "now" ? null : new Date(when).toISOString(),
         }),
       });
@@ -215,9 +219,19 @@ export function PlanApp({ cars, live, minStopEur }: Props) {
                 placeholder="40" className="w-[4.5ch] border-0 bg-transparent p-0 font-mono text-lg font-medium outline-none" />
               <span className="text-lg text-muted">per stop</span>
             </div>
-            <span className="hint">At least €{minStopEur}.</span>
+            {minStopOk && <span className="hint">At least €{minStopEur}, your smallest stop.</span>}
           </>
         )}
+      </div>
+
+      <div className="mx-5 mt-5 flex flex-col gap-1.5">
+        <label htmlFor="min-stop" className="field-label">Smallest stop worth making</label>
+        <div className="flex min-h-[52px] items-center gap-1.5 border-b-[1.5px] border-ink">
+          <span className="text-lg text-muted">€</span>
+          <input id="min-stop" inputMode="numeric" value={minStop} onChange={(e) => setMinStop(e.target.value.replace(/\D/g, "").slice(0, 3))}
+            className="w-[4.5ch] border-0 bg-transparent p-0 font-mono text-lg font-medium outline-none" />
+        </div>
+        <span className="hint">€{minStopRange.min} to €{minStopRange.max}. We skip smaller stops where we can, and save your choice to your account.</span>
       </div>
 
       <div className="mx-5 mt-4"><ErrorText>{error}</ErrorText></div>

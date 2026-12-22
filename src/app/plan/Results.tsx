@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { PlanResult, PlanView } from "@/lib/planner/run";
+import type { PlanResult, PlanView, RulesView } from "@/lib/planner/run";
 import { clock, euro, litres, perLitre } from "./format";
 import { TripHeader, type HeaderInfo } from "./TripHeader";
 
@@ -70,6 +70,21 @@ function PlanCard({ plan, best, live, minStopEur }: { plan: PlanView; best: bool
   );
 }
 
+function HowWeChose({ rules: r }: { rules: RulesView }) {
+  return (
+    <details className="mx-5 mt-4 text-[13px] leading-[1.45] text-muted">
+      <summary className="cursor-pointer py-2 font-semibold text-ink">How we choose stops</summary>
+      <ul className="flex list-disc flex-col gap-1 pl-4">
+        <li>A stop is worth at least €{r.minStopEur}, unless your trip doesn’t work otherwise. You can change this on the trip form.</li>
+        <li>An extra stop has to save you €{r.extraStopEur} more, on the same litres. We plan {r.maxStops} at most.</li>
+        <li>You always keep {r.safetyReserveKm} km of range in reserve.</li>
+        <li>A single stop adds up to {r.maxDetourMin} minutes of driving, and a plan has to save at least €{r.minPlanGapEur}.</li>
+      </ul>
+      <p className="mt-2">These limits are our own judgement, not statistics.</p>
+    </details>
+  );
+}
+
 function Outcome({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <section className="mx-5 mt-6 flex flex-col gap-3 rounded-md border border-line-strong bg-white p-4">
@@ -113,12 +128,15 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
       break;
     case "no-saving":
       body = (
+        <>
         <Outcome title="No stop worth a detour">
-          No station on your way saves you €1 or more. Stop as usual once the fuel warning comes on. Here that’s{" "}
+          No station on your way saves you €{result.rules.minPlanGapEur} or more. Stop as usual once the fuel warning comes on. Here that’s{" "}
           <strong className="font-semibold text-ink">{result.baseline.name}</strong> at about{" "}
           <span className="font-mono font-semibold text-ink">{perLitre(result.baseline.price)}/L</span>
           {result.baseline.estimated && " (estimated: it doesn’t publish its price)"}.
         </Outcome>
+        <HowWeChose rules={result.rules} />
+        </>
       );
       break;
     case "no-station":
@@ -175,8 +193,9 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
             </p>
           )}
           <div className="mx-5 mt-5 flex flex-col gap-3">
-            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} minStopEur={result.minStopEur} />)}
+            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} minStopEur={result.rules.minStopEur} />)}
           </div>
+          <HowWeChose rules={result.rules} />
           <p className="mx-5 mt-4 mb-5 text-xs leading-[1.45] text-muted">
             Prices: E-Control, checked {clock(result.pricesCheckedAt)}. Driving times:{" "}
             {live ? <span translate="no">Google Maps</span> : "estimated (dev mode, not Google)"}.

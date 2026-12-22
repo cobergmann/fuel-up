@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../settings";
 import { baseline, buildPlans, bestPlan, noStopNeeded, runsDryInGermany } from "./plan";
 import { noonBetween, viennaTime } from "./time";
 import type { Candidate, PlanInput } from "./types";
+
+vi.mock("server-only", () => ({}));
 
 const alwaysOpen = () => ({ open: true, closesAt: null });
 

@@ -2,7 +2,7 @@ import { routingProvider } from "@/lib/google";
 import { toCar, type CarRow } from "@/lib/cars";
 import { runPlan, type PlanEvent } from "@/lib/planner/run";
 import type { ArrivalLevel } from "@/lib/planner/types";
-import { loadSettings } from "@/lib/settings";
+import { loadSettings, MIN_STOP_RANGE, saveMinStop } from "@/lib/settings";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
 
@@ -20,6 +20,7 @@ type Body = {
   departure?: string | null;
   arrival?: ArrivalLevel;
   amountEur?: number | null;
+  minStopEur?: number;
 };
 
 function bad(message: string, status = 400) {
@@ -40,15 +41,19 @@ export async function POST(request: Request) {
   if (!user) return bad("Sign in first.", 401);
 
   const body = (await request.json().catch(() => ({}))) as Body;
-  const settings = loadSettings();
+  const { settings, defaultMinStopEur } = await loadSettings(supabase);
   if (!body.fromPlaceId || !body.toPlaceId) return bad("Pick a start and a destination from the suggestions.");
   if (body.fromPlaceId === body.toPlaceId) return bad("Start and destination are the same place.");
   const rangeKm = Number(body.rangeKm);
   if (!Number.isFinite(rangeKm) || rangeKm < 0 || rangeKm > 2000) return bad("Enter the range from your dashboard in km.");
   const arrival: ArrivalLevel = body.arrival === "half" || body.arrival === "full" ? body.arrival : "none";
+  const minStopEur = body.minStopEur === undefined ? settings.minStopEur : Number(body.minStopEur);
+  if (!(minStopEur >= MIN_STOP_RANGE.min && minStopEur <= MIN_STOP_RANGE.max)) {
+    return bad(`Enter a smallest stop between €${MIN_STOP_RANGE.min} and €${MIN_STOP_RANGE.max}.`);
+  }
   const amountEur = body.amountEur == null ? null : Number(body.amountEur);
-  if (amountEur !== null && !(amountEur >= settings.minStopEur && amountEur <= MAX_AMOUNT_EUR)) {
-    return bad(`Enter an amount per stop between €${settings.minStopEur} and €${MAX_AMOUNT_EUR}.`);
+  if (amountEur !== null && !(amountEur >= minStopEur && amountEur <= MAX_AMOUNT_EUR)) {
+    return bad(`Enter an amount per stop between €${minStopEur} and €${MAX_AMOUNT_EUR}.`);
   }
 
   const now = Date.now();
@@ -66,6 +71,12 @@ export async function POST(request: Request) {
   const car = row ? toCar(row as CarRow) : null;
   if (!car) return bad("Pick one of your cars.");
   await supabase.from("cars").update({ last_used_at: new Date().toISOString() }).eq("id", car.id);
+
+  if (minStopEur !== settings.minStopEur) {
+    // The plan still uses the new value if it can't be saved.
+    await saveMinStop(supabase, user.id, minStopEur, defaultMinStopEur).catch((e) => console.error(e));
+    settings.minStopEur = minStopEur;
+  }
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({

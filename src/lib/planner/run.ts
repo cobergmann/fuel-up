@@ -79,9 +79,12 @@ export type BaselineView = { name: string; price: number; estimated: boolean; ge
 
 export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; germanyKm: number };
 
+/** The values behind a result, to explain it. */
+export type RulesView = { minStopEur: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
+
 export type PlanResult =
-  | { kind: "no-saving"; trip: TripView; baseline: BaselineView }
-  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; amountTooLow: boolean; minStopEur: number }
+  | { kind: "no-saving"; trip: TripView; baseline: BaselineView; rules: RulesView }
+  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; amountTooLow: boolean; rules: RulesView }
   | { kind: "no-stop"; trip: TripView; arriveRangeKm: number; noAustrianStation?: boolean }
   | { kind: "dry-in-germany"; trip: TripView; atKm: number; reserveKm: number }
   | { kind: "outside-area"; from: string; to: string }
@@ -387,7 +390,15 @@ export async function runPlan(
     estimated: base.estimated,
     german: base.stops[0].station.german ?? false,
   };
-  if (noSaving && baselineView) return { kind: "no-saving", trip, baseline: baselineView };
+  const rules: RulesView = {
+    minStopEur: settings.minStopEur,
+    extraStopEur: settings.extraStopEur,
+    minPlanGapEur: settings.minPlanGapEur,
+    safetyReserveKm: settings.safetyReserveKm,
+    maxStops: settings.maxStops,
+    maxDetourMin: Math.max(...settings.detourLimitsMin),
+  };
+  if (noSaving && baselineView) return { kind: "no-saving", trip, baseline: baselineView, rules };
   if (!plans.length && germany.length) {
     // The tank lasts; only the wish to arrive fuller can't be met, as no Austrian station is on the way.
     const arriveKm = req.rangeKm - route.distanceKm;
@@ -438,6 +449,6 @@ export async function runPlan(
     departureNotice: req.departure.getTime() - Date.now() > settings.departureNoticeMin * 60_000,
     germanyCheaper: averages !== null && averages.germany <= averages.austria,
     amountTooLow: amountTooLow ?? false,
-    minStopEur: settings.minStopEur,
+    rules,
   };
 }

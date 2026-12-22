@@ -15,7 +15,7 @@ npm test
 
 ## Layout
 
-- `src/lib/settings.ts`: PRD backend settings, overridable via `FUEL_*` env vars
+- `src/lib/settings.ts`: loads the planning values from the database (`planner_settings`, `user_settings`); technical limits have `FUEL_*` env vars
 - `src/lib/vehicles.ts`: supported car models (tank, typical consumption)
 - `src/lib/planner/`: plan calculation (best stop combination, baseline, plan selection, 12:00 price rule), pure and unit-tested
 - `src/lib/stations/`: E-Control prices, opening hours, station matching and the master list
@@ -24,7 +24,7 @@ npm test
 
 ## Stops
 
-The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least €20 (`FUEL_MIN_STOP_EUR`), and each extra stop must save at least €3 (`FUEL_EXTRA_STOP_EUR`) over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. €20 and €3 are product choices, not measured Austrian behaviour.
+The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least €20, which each user can change for themselves, and each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. €20 and €3 are product choices, not measured Austrian behaviour. The results page explains these limits. Change the shared values in the `planner_settings` table; the next plan uses them.
 
 ## Germany
 
