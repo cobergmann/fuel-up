@@ -3,7 +3,7 @@ import { decode } from "@googlemaps/polyline-codec";
 import { routeCountries } from "../countries";
 import { cumulativeKm, pointAtKm, type LatLng } from "../geo";
 import { mapLimited } from "../stations/econtrol";
-import type { DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
+import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
 
 /**
  * Live Google providers (GOOGLE_MODE=live). Server-side only, with one key restricted to
@@ -86,7 +86,7 @@ type RoutesResponse = {
   }[];
 };
 
-type MatrixElement = { originIndex: number; destinationIndex: number; duration?: string; condition?: string };
+type MatrixElement = { originIndex: number; destinationIndex: number; duration?: string; distanceMeters?: number; condition?: string };
 
 /** Data the detour step needs that the Route type does not carry. */
 const routeExtras = new WeakMap<Route, { staticSecondsAtKm: (km: number) => number; cum: number[]; geomPerRouteKm: number }>();
@@ -155,14 +155,14 @@ export class GoogleRouting implements RoutingProvider {
    * the two legs from Route Matrix without traffic, so both sides are measured the same way.
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async detours(route: Route, stations: DetourQuery[], _departure: Date): Promise<Map<string, number>> {
+  async detours(route: Route, stations: DetourQuery[], _departure: Date): Promise<Map<string, Detour>> {
     const extras = routeExtras.get(route);
     if (!extras) throw new Error("Route was not computed by GoogleRouting");
-    const out = new Map<string, number>();
+    const out = new Map<string, Detour>();
 
     type Waypoint = LatLng & { heading?: number };
     const location = (p: Waypoint) => ({ location: { ...latLng(p), ...(p.heading !== undefined ? { heading: p.heading } : {}) } });
-    const one = async (o: Waypoint, d: Waypoint): Promise<number | null> => {
+    const one = async (o: Waypoint, d: Waypoint): Promise<{ sec: number; km: number } | null> => {
       const els = await post<MatrixElement[]>(
         MATRIX_URL,
         {
@@ -171,10 +171,10 @@ export class GoogleRouting implements RoutingProvider {
           travelMode: "DRIVE",
           routingPreference: "TRAFFIC_UNAWARE",
         },
-        "originIndex,destinationIndex,duration,condition",
+        "originIndex,destinationIndex,duration,distanceMeters,condition",
       );
       const e = els[0];
-      return e && e.condition === "ROUTE_EXISTS" ? seconds(e.duration) : null;
+      return e && e.condition === "ROUTE_EXISTS" ? { sec: seconds(e.duration), km: (e.distanceMeters ?? 0) / 1000 } : null;
     };
 
     await mapLimited(stations, Math.ceil(PARALLEL_MATRIX_REQUESTS / 2), async (s) => {
@@ -187,7 +187,11 @@ export class GoogleRouting implements RoutingProvider {
         const [toStation, fromStation] = await Promise.all([one(a, s.position), one(s.position, b)]);
         if (toStation === null || fromStation === null) return;
         const direct = extras.staticSecondsAtKm(bKm) - extras.staticSecondsAtKm(aKm);
-        out.set(s.id, Math.round((Math.max(0, toStation + fromStation - direct) / 60) * 10) / 10);
+        const tenths = (n: number) => Math.round(Math.max(0, n) * 10) / 10;
+        out.set(s.id, {
+          min: tenths((toStation.sec + fromStation.sec - direct) / 60),
+          km: tenths(toStation.km + fromStation.km - (bKm - aKm)),
+        });
       } catch (e) {
         // One failed station is left out; the rest of the plan still works.
         console.error("detour failed", s.id, e);

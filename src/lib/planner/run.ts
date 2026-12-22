@@ -1,6 +1,6 @@
 import "server-only";
 import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../geo";
-import type { Endpoint, RoutingProvider } from "../google/types";
+import type { Detour, Endpoint, RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import { EControlDataError, EControlError, mapLimited, stationsNear, type EControlStation, type RecordProblem } from "../stations/econtrol";
 import { averagePrices } from "../stations/bulletin";
@@ -334,14 +334,14 @@ export async function runPlan(
     return list;
   });
   // Without the German average, a baseline that stops in Germany has no price: no comparison then.
-  const baselineOf = (detours: Map<string, number>) => {
+  const baselineOf = (detours: Map<string, Detour>) => {
     const b = computeBaseline(input, baselineFrom(detours));
     return !averages && b?.stops.some((s) => s.station.german) ? null : b;
   };
-  const baselineFrom = (detours: Map<string, number>) => {
+  const baselineFrom = (detours: Map<string, Detour>) => {
     const list: BaselineStation[] = [...german];
     for (const x of near) {
-      const d = detours.get(String(x.s.id));
+      const d = detours.get(String(x.s.id))?.min;
       if (d === undefined || d >= settings.onRouteDetourMin) continue;
       const f = found.get(x.s.id)!;
       if (x.s.price !== null) list.push({ id: String(x.s.id), name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: x.s.price, estimated: false });
@@ -349,7 +349,7 @@ export async function runPlan(
         list.push({ id: String(x.s.id), name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: round(estimate(motorwayOf(x), f.nearbyPrices), 3), estimated: true });
     }
     for (const x of osmNear) {
-      const d = detours.get(`osm:${x.s.id}`);
+      const d = detours.get(`osm:${x.s.id}`)?.min;
       const prices = pricesAround(x.s);
       if (d === undefined || d >= settings.onRouteDetourMin || !prices.length) continue;
       list.push({ id: `osm:${x.s.id}`, name: x.s.name ?? NO_NAME, routeKm: x.routeKm, price: round(estimate(x.s.motorway, prices), 3), estimated: true });
@@ -364,9 +364,9 @@ export async function runPlan(
   // The last stop for a full tank is made whatever it saves, so the cheapest open stations near
   // the destination are always measured.
   emit({ type: "detours", stations: near.length + osmNear.length });
-  const detours = new Map<string, number>();
-  for (const x of near) if (onRoute(x)) detours.set(String(x.s.id), ON_ROUTE_STOP_MIN);
-  for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, ON_ROUTE_STOP_MIN);
+  const detours = new Map<string, Detour>();
+  for (const x of near) if (onRoute(x)) detours.set(String(x.s.id), { min: ON_ROUTE_STOP_MIN, km: 0 });
+  for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, { min: ON_ROUTE_STOP_MIN, km: 0 });
   let offRoute = near.filter((x) => !onRoute(x));
   const cheapestFirst = (a: (typeof near)[number], b: (typeof near)[number]) => a.s.price! - b.s.price! || a.offKm - b.offKm;
   /** Null when no source has opening hours. */
@@ -404,7 +404,7 @@ export async function runPlan(
     ...osmNear.filter((x) => !onRoute(x)).map((x) => ({ id: `osm:${x.s.id}`, position: { lat: x.s.lat, lng: x.s.lng }, routeKm: x.routeKm })),
   ];
   try {
-    if (toMeasure.length) for (const [id, min] of await routing.detours(route, toMeasure, req.departure)) detours.set(id, min);
+    if (toMeasure.length) for (const [id, d] of await routing.detours(route, toMeasure, req.departure)) detours.set(id, d);
   } catch (e) {
     console.error("detours failed", e);
     return { kind: "source-down", source: "route" };
@@ -427,7 +427,8 @@ export async function runPlan(
         lat: x.s.lat,
         lng: x.s.lng,
         routeKm: x.routeKm,
-        detourMin: detours.get(String(x.s.id))!,
+        detourMin: detours.get(String(x.s.id))!.min,
+        detourKm: detours.get(String(x.s.id))!.km,
         price: x.s.price,
         motorway: link?.motorway ?? false,
         opening: openingOf(x.s),
@@ -449,7 +450,7 @@ export async function runPlan(
       .sort((a, b) => a.offKm - b.offKm)
       .slice(0, MEASURE_WHEN_STUCK);
     try {
-      if (extra.length) for (const [id, min] of await routing.detours(route, extra.map(query), req.departure)) detours.set(id, min);
+      if (extra.length) for (const [id, d] of await routing.detours(route, extra.map(query), req.departure)) detours.set(id, d);
     } catch (e) {
       // The stations measured before may still give a plan.
       console.error("extra detours failed", e);
@@ -489,7 +490,8 @@ export async function runPlan(
           side: e.x.side[0],
           v: Math.round(kmhAt(e.x.routeKm)),
           on: onRoute(e.x),
-          d: detours.get(e.id) ?? null,
+          d: detours.get(e.id)?.min ?? null,
+          dkm: detours.get(e.id)?.km ?? null,
           p: e.price,
           open: openOnArrival(e.x),
           mw: e.mw,

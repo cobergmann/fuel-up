@@ -69,9 +69,10 @@ describe("GoogleRouting", () => {
     const r = await routing.computeRoute({ placeId: "a" }, { placeId: "b" }, new Date());
     // Window of ±2 km on the route = 4 km = 133.3 s static. Legs: 100 s + 100 s → detour 66.7 s.
     calls = [];
-    stubFetch(() => [{ originIndex: 0, destinationIndex: 0, duration: "100s", condition: "ROUTE_EXISTS" }]);
+    stubFetch(() => [{ originIndex: 0, destinationIndex: 0, duration: "100s", distanceMeters: 3000, condition: "ROUTE_EXISTS" }]);
     const d = await routing.detours(r, [{ id: "s1", position: { lat: 48, lng: 14.7 }, routeKm: 150 }], new Date());
-    expect(d.get("s1")).toBeCloseTo(1.1, 1);
+    // 3 km + 3 km, minus the 4 km of route.
+    expect(d.get("s1")).toEqual({ min: 1.1, km: 2 });
     expect(calls).toHaveLength(2);
     expect(calls.every((c) => c.body.routingPreference === "TRAFFIC_UNAWARE")).toBe(true);
   });

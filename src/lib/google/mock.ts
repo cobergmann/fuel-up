@@ -6,7 +6,7 @@
  */
 import { inGermany, routeCountries } from "../countries";
 import { cumulativeKm, haversineKm, interpolate, projectOntoPolyline, type LatLng } from "../geo";
-import type { DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
+import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
 
 type MockPlace = Suggestion & LatLng;
 
@@ -81,15 +81,16 @@ export class MockRouting implements RoutingProvider {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async detours(route: Route, stations: DetourQuery[], _departure: Date): Promise<Map<string, number>> {
+  async detours(route: Route, stations: DetourQuery[], _departure: Date): Promise<Map<string, Detour>> {
     const cum = cumulativeKm(route.points);
-    const out = new Map<string, number>();
+    const out = new Map<string, Detour>();
     for (const s of stations) {
       const { offKm } = projectOntoPolyline(s.position, route.points, cum);
       // The mock route is a straight line, so real roadside stations sit up to ~1 km off it:
       // count those as on the route. Further out: off the line and back on slower roads.
-      const min = offKm < ON_ROUTE_KM ? 0.5 : ((2 * (offKm - ON_ROUTE_KM) * ROAD_FACTOR) / DETOUR_KMH) * 60 + 0.5;
-      out.set(s.id, Math.round(min * 10) / 10);
+      const km = 2 * Math.max(0, offKm - ON_ROUTE_KM) * ROAD_FACTOR;
+      const min = (km / DETOUR_KMH) * 60 + 0.5;
+      out.set(s.id, { min: Math.round(min * 10) / 10, km: Math.round(km * 10) / 10 });
     }
     return out;
   }

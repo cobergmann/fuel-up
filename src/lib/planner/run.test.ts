@@ -44,7 +44,7 @@ class FakeLive implements RoutingProvider {
   }
   async detours(_r: Route, stations: DetourQuery[]) {
     this.measured.push(...stations.map((s) => s.id));
-    return new Map(stations.map((s) => [s.id, 3]));
+    return new Map(stations.map((s) => [s.id, { min: 3, km: 0 }]));
   }
 }
 
@@ -256,7 +256,7 @@ describe("runPlan when no plan keeps to the limits", () => {
     const routing = new FakeLive();
     routing.detours = async (_r, list) => {
       routing.measured.push(...list.map((s) => s.id));
-      return new Map(list.map((s) => [s.id, s.id === "3" ? 3 : 15]));
+      return new Map(list.map((s) => [s.id, { min: s.id === "3" ? 3 : 15, km: 0 }]));
     };
     const r = await plan(routing);
     expect(routing.measured).toEqual(["1", "2", "3"]);

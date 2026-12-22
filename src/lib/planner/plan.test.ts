@@ -9,7 +9,7 @@ vi.mock("server-only", () => ({}));
 const alwaysOpen = () => ({ open: true, closesAt: null });
 
 function station(id: string, routeKm: number, price: number | null, detourMin = 0, extra: Partial<Candidate> = {}): Candidate {
-  return { id, name: id, address: "", lat: 0, lng: 0, routeKm, detourMin, price, motorway: false, opening: alwaysOpen, ...extra };
+  return { id, name: id, address: "", lat: 0, lng: 0, routeKm, detourMin, detourKm: 0, price, motorway: false, opening: alwaysOpen, ...extra };
 }
 
 function input(over: Partial<PlanInput> = {}): PlanInput {
@@ -417,6 +417,25 @@ describe("when no plan keeps to every limit", () => {
     const far = station("Far", 40, 1.7, 12);
     expect(relaxed({ candidates: [far, station("Late", 95, 1.4)] }).plans[0].stops[0].station.id).toBe("Far");
     expect(relaxed({ candidates: [station("Far", 95, 1.7, 12)] }).plans).toEqual([]);
+  });
+
+  it("counts the distance of the detour, not just the route", () => {
+    // 100 km of range. The station branches off at km 95: 4 km extra fits, 6 km does not.
+    const at = (detourKm: number) => [station("Off", 95, 1.7, 4, { detourKm })];
+    expect(relaxed({ candidates: at(4) }).plans).toMatchObject([{ stops: [{ arriveKm: 1 }] }]);
+    expect(relaxed({ candidates: at(6) }).plans).toEqual([]);
+    // Without giving anything up: the reserve has to survive the detour too, before and after the stop.
+    expect(bestPlan(input({ candidates: [station("Off", 48, 1.7, 4, { detourKm: 3 })] }), 5)).toMatchObject({ kind: "no-station" });
+    const onward = (detourKm: number) => input({ routeKm: 640, candidates: [station("Off", 30, 1.7, 4, { detourKm })] });
+    expect(bestPlan(onward(5), 5)).toHaveProperty("stops");
+    expect(bestPlan(onward(8), 5)).toMatchObject({ kind: "no-station" });
+  });
+
+  it("tops up enough for the detours on the way to the cheaper station", () => {
+    const candidates = [station("Dear", 5, 1.9, 1, { detourKm: 2 }), station("Cheap", 160, 1.3, 1, { detourKm: 4 })];
+    const topUp = buildPlans(input({ rangeNowKm: 60, candidates }), null).plans.find((p) => p.stops[0].topUp)!;
+    expect(topUp.stops[1].arriveKm).toBeGreaterThanOrEqual(50);
+    expect(topUp.stops[1].arriveKm).toBeLessThan(52);
   });
 
   it("changes nothing when a plan keeps to the limits", () => {

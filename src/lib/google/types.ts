@@ -25,13 +25,16 @@ export type Route = {
 
 export type DetourQuery = { id: string; position: LatLng; routeKm: number };
 
+/** What a stop adds to the original route: driving minutes and km. */
+export type Detour = { min: number; km: number };
+
 export interface RoutingProvider {
   readonly kind: "google" | "mock";
   /** How far off the route line a station on the route can lie, given the line's accuracy. */
   readonly onRouteSlackKm: number;
   computeRoute(origin: PlaceRef, destination: PlaceRef, departure: Date): Promise<Route>;
-  /** Extra driving minutes per station compared with the original route. */
-  detours(route: Route, stations: DetourQuery[], departure: Date): Promise<Map<string, number>>;
+  /** The detour to each station and back, compared with the original route. */
+  detours(route: Route, stations: DetourQuery[], departure: Date): Promise<Map<string, Detour>>;
 }
 
 export interface PlacesProvider {

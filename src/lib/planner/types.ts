@@ -13,6 +13,8 @@ export type Candidate = {
   routeKm: number;
   /** Extra driving minutes the stop adds compared with the original route. */
   detourMin: number;
+  /** Extra km the stop adds, there and back. */
+  detourKm: number;
   /** Shown price in €/L, or null when the price source shows none. */
   price: number | null;
   motorway: boolean;
@@ -50,7 +52,7 @@ export type Stop = {
   mightBeClosed: boolean;
   /** Buys just enough to reach the next, cheaper stop. Every other stop fills the tank. */
   topUp: boolean;
-  /** Range left on arrival, km. Below the safety reserve only when no other plan works. */
+  /** Range left on arrival, km, after the detour. Below the safety reserve only when no other plan works. */
   arriveKm: number;
 };
 
