@@ -51,7 +51,7 @@ export type Stop = {
   eta: Date;
   mayRise: boolean;
   mightBeClosed: boolean;
-  /** Costs less than the minimum per stop: the trip can't be planned without it. */
+  /** Buys less than the minimum per stop: the trip can't be planned without it. */
   small: boolean;
 };
 

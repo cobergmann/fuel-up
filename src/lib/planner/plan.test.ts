@@ -43,8 +43,8 @@ describe("best plan for a detour limit", () => {
   it("buys the minimum as a bridge to a much cheaper station, then fills up", () => {
     const i = input();
     i.candidates = i.candidates.map((s) => (s.id === "C" ? { ...s, price: 1.3 } : s));
-    // €20 at €1.60 is 12.5 L, more than the 10.8 L it takes to reach C.
-    expect(stopsOf(bestPlan(i, 5))).toEqual([["B", 12.5], ["C", 42.7]]);
+    // The 12 L minimum is more than the 10.8 L it takes to reach C.
+    expect(stopsOf(bestPlan(i, 5))).toEqual([["B", 12], ["C", 43.2]]);
   });
 
   it("does not add a stop that saves under €3", () => {
@@ -57,12 +57,12 @@ describe("best plan for a detour limit", () => {
     const p = bestPlan(input({ routeKm: 720, rangeNowKm: 210, arrival: "half", candidates }), 5, 1.757);
     if ("kind" in p) throw new Error("expected a plan");
     expect(p.stops.length).toBeLessThan(3);
-    for (const s of p.stops) expect(s.cost).toBeGreaterThanOrEqual(20);
+    for (const s of p.stops) expect(s.litres).toBeGreaterThanOrEqual(12);
   });
 
   it("buys the minimum, not just enough, when a stop is needed to reach a cheaper one", () => {
     const p = bestPlan(input({ rangeNowKm: 60, candidates: [station("A", 5, 1.8), station("B", 60, 1.5)] }), 5);
-    expect(stopsOf(p)).toEqual([["A", 11.2], ["B", 36.8]]);
+    expect(stopsOf(p)).toEqual([["A", 12], ["B", 36]]);
   });
 
   it("goes under the minimum only when no other plan works, and marks the stop", () => {
@@ -83,6 +83,17 @@ describe("best plan for a detour limit", () => {
     expect(long.plans[0].stops[0].litres).toBeGreaterThan(40);
   });
 
+  it("does not skip a station for being cheap", () => {
+    // A full tank at €0.01 costs under €1, which a minimum in euros would have ruled out.
+    const p = bestPlan(input({ candidates: [station("Usual", 30, 1.6), station("Cent", 45, 0.01)] }), 5);
+    expect(stopsOf(p)).toEqual([["Cent", 44]]);
+  });
+
+  it("lets a fixed amount go under the minimum", () => {
+    const { plans } = buildPlans(input({ routeKm: 120, amountEur: 15, candidates: [station("B", 45, 1.6)] }), null);
+    expect(plans[0].stops[0]).toMatchObject({ litres: 9.4, small: false });
+  });
+
   it("matches a brute-force search of every sequence", () => {
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -100,7 +111,7 @@ describe("best plan for a detour limit", () => {
         const s = sorted[k];
         const price = s.price!;
         const room = Math.floor((48 - at) * 10 + 1e-6) / 10;
-        const least = Math.ceil((20 / price) * 10 - 1e-6) / 10;
+        const least = 12;
         if (at < reserve - 1e-6 || room < least) return;
         const add = (l: number): Found => ({ score: sum.score + l * (usual - price), litres: sum.litres + l, cost: sum.cost + l * price });
         if (at + room - (800 - s.routeKm) * c >= reserve - 1e-6) byCount[chosen].push(add(room));

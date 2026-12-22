@@ -84,7 +84,7 @@ function scoreOn(litres: number, p: { score: number; litres: number; cost: numbe
  * has to earn extraStopEur more than the best plan with fewer stops, on the same litres.
  *
  * The last stop fills the tank (or buys the fixed amount). An earlier one does the same, or
- * buys just enough to reach a cheaper station, but never less than minStopEur.
+ * buys just enough to reach a cheaper station, but never less than minStopL. A fixed amount below that is the driver's own choice.
  */
 export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usualPrice(input, null), fill = FILL_UP): Plan | PlanFailure {
   const { car, routeKm: D, settings } = input;
@@ -113,10 +113,10 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
   /** The best plan with fewer stops than the ones being searched. */
   let fewer: Best | null = null;
   let best: Best | null = null;
-  const score = (i: number, litres: number) => {
-    const eur = litres * pool[i].price!;
-    return litres * usual - eur - Math.max(0, settings.minStopEur - eur);
-  };
+  const minLitres = (price: number) =>
+    fill.amountEur === null ? settings.minStopL : Math.min(settings.minStopL, upTo01(fill.amountEur / price));
+  const score = (i: number, litres: number) =>
+    litres * (usual - pool[i].price!) - usual * Math.max(0, minLitres(pool[i].price!) - litres);
 
   /** At station `i` with `at` litres left and `more` stops allowed after it. `sum` is the score of the stops so far. */
   const visit = (i: number, at: number, shift: number, more: number, sum: number, picked: Picked) => {
@@ -130,7 +130,7 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
     if (km + ((more + 1) * (car.tankL - reserveL)) / c < D - EPS) return;
 
     const room = downTo01(car.tankL - at);
-    const minL = upTo01(settings.minStopEur / price);
+    const minL = minLitres(price);
     if (room < 0.1 || (room < minL && !fill.allowSmall) || !isOpen(i, shift)) return;
     const buy = fill.amountEur === null ? room : Math.min(room, upTo01(fill.amountEur / price));
 
@@ -199,7 +199,7 @@ export function bestPlan(input: PlanInput, detourLimitMin: number, usual = usual
       eta,
       mayRise: noonBetween(input.priceLookup, eta),
       mightBeClosed: closesAt !== null && closesAt.getTime() - eta.getTime() <= settings.closingWarningMin * 60_000,
-      small: cost < settings.minStopEur - 0.005,
+      small: litres < minLitres(station.price!) - EPS,
     };
   });
   return plan(stops, found.score);

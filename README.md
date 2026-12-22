@@ -24,7 +24,7 @@ npm test
 
 ## Stops
 
-The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least €20, which each user can change for themselves, and each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. €20 and €3 are product choices, not measured Austrian behaviour. The results page explains these limits. Change the shared values in the `planner_settings` table; the next plan uses them.
+The planner compares complete plans of up to three stops. By default the last stop fills the tank; drivers can choose a fixed amount per stop instead. A stop buys at least 12 L, which each user can change for themselves (a fixed amount overrides it), and each extra stop must save at least €3 over a plan with fewer stops, compared on the same litres. A smaller stop is allowed only when the trip can't be planned otherwise, and is marked in the result. 12 L and €3 are product choices, not measured Austrian behaviour. The results page explains these limits. Change the shared values in the `planner_settings` table; the next plan uses them.
 
 ## Germany
 

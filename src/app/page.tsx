@@ -4,7 +4,7 @@ import { Logo } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { listCars } from "@/lib/cars";
 import { googleMode } from "@/lib/google";
-import { loadSettings, MIN_STOP_RANGE } from "@/lib/settings";
+import { AMOUNT_RANGE, loadSettings, MIN_STOP_RANGE } from "@/lib/settings";
 import { supabaseServer } from "@/lib/supabase/server";
 import { PlanApp } from "./plan/PlanApp";
 
@@ -27,5 +27,5 @@ async function Planner() {
   const cars = await listCars();
   if (cars.length === 0) redirect("/cars");
   const { settings } = await loadSettings(await supabaseServer());
-  return <PlanApp cars={cars.map((c) => ({ id: c.id, name: c.modelName, fuel: c.fuel }))} live={googleMode() === "live"} savedMinStopEur={settings.minStopEur} minStopRange={MIN_STOP_RANGE} />;
+  return <PlanApp cars={cars.map((c) => ({ id: c.id, name: c.modelName, fuel: c.fuel }))} live={googleMode() === "live"} savedMinStopL={settings.minStopL} minStopRange={MIN_STOP_RANGE} amountRange={AMOUNT_RANGE} />;
 }

@@ -30,7 +30,7 @@ function MapsButton({ href, primary }: { href: string; primary: boolean }) {
   );
 }
 
-function PlanCard({ plan, best, live, minStopEur }: { plan: PlanView; best: boolean; live: boolean; minStopEur: number }) {
+function PlanCard({ plan, best, live, minStopL }: { plan: PlanView; best: boolean; live: boolean; minStopL: number }) {
   return (
     <article className={`overflow-hidden rounded-md border bg-white ${best ? "border-green ring-1 ring-green" : "border-line-strong"}`}>
       <div className="flex items-stretch border-b border-line">
@@ -60,7 +60,7 @@ function PlanCard({ plan, best, live, minStopEur }: { plan: PlanView; best: bool
             </div>
           </div>
           {s.mightBeClosed && s.closesAt && <Warn>Closes {clock(s.closesAt)}. Might be shut when you arrive.</Warn>}
-          {s.small && <Warn>Under €{minStopEur}, but this trip doesn’t work without it</Warn>}
+          {s.small && <Warn>Under {minStopL} L, but this trip doesn’t work without it</Warn>}
           {s.mayRise && <Warn>Price may rise before you get there</Warn>}
         </div>
       ))}
@@ -75,7 +75,7 @@ function HowWeChose({ rules: r }: { rules: RulesView }) {
     <details className="mx-5 mt-4 text-[13px] leading-[1.45] text-muted">
       <summary className="cursor-pointer py-2 font-semibold text-ink">How we choose stops</summary>
       <ul className="flex list-disc flex-col gap-1 pl-4">
-        <li>A stop is worth at least €{r.minStopEur}, unless your trip doesn’t work otherwise. You can change this on the trip form.</li>
+        <li>A stop buys at least {r.minStopL} L, unless your trip doesn’t work otherwise or you chose a fixed amount. You can change this on the trip form.</li>
         <li>An extra stop has to save you €{r.extraStopEur} more, on the same litres. We plan {r.maxStops} at most.</li>
         <li>You always keep {r.safetyReserveKm} km of range in reserve.</li>
         <li>A single stop adds up to {r.maxDetourMin} minutes of driving, and a plan has to save at least €{r.minPlanGapEur}.</li>
@@ -193,7 +193,7 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
             </p>
           )}
           <div className="mx-5 mt-5 flex flex-col gap-3">
-            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} minStopEur={result.rules.minStopEur} />)}
+            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} minStopL={result.rules.minStopL} />)}
           </div>
           <HowWeChose rules={result.rules} />
           <p className="mx-5 mt-4 mb-5 text-xs leading-[1.45] text-muted">

@@ -80,7 +80,7 @@ export type BaselineView = { name: string; price: number; estimated: boolean; ge
 export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; germanyKm: number };
 
 /** The values behind a result, to explain it. */
-export type RulesView = { minStopEur: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
+export type RulesView = { minStopL: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
 
 export type PlanResult =
   | { kind: "no-saving"; trip: TripView; baseline: BaselineView; rules: RulesView }
@@ -391,7 +391,7 @@ export async function runPlan(
     german: base.stops[0].station.german ?? false,
   };
   const rules: RulesView = {
-    minStopEur: settings.minStopEur,
+    minStopL: settings.minStopL,
     extraStopEur: settings.extraStopEur,
     minPlanGapEur: settings.minPlanGapEur,
     safetyReserveKm: settings.safetyReserveKm,
