@@ -25,8 +25,12 @@ export function cumulativeKm(points: LatLng[]): number[] {
  * Nearest position on a polyline to `p`: how far along the line (km) and how far off it (km).
  * Uses a local equirectangular projection per segment, accurate at the scale of a country.
  */
-export function projectOntoPolyline(p: LatLng, points: LatLng[], cum = cumulativeKm(points)): { alongKm: number; offKm: number } {
-  let best = { alongKm: 0, offKm: Infinity };
+export function projectOntoPolyline(
+  p: LatLng,
+  points: LatLng[],
+  cum = cumulativeKm(points),
+): { alongKm: number; offKm: number; side: "left" | "right" } {
+  let best: { alongKm: number; offKm: number; side: "left" | "right" } = { alongKm: 0, offKm: Infinity, side: "right" };
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1];
     const b = points[i];
@@ -39,7 +43,8 @@ export function projectOntoPolyline(p: LatLng, points: LatLng[], cum = cumulativ
     const len2 = bx * bx + by * by;
     const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, (px * bx + py * by) / len2));
     const off = Math.hypot(px - t * bx, py - t * by);
-    if (off < best.offKm) best = { alongKm: cum[i - 1] + t * (cum[i] - cum[i - 1]), offKm: off };
+    // Side in the direction of travel: the sign of the cross product of segment and point.
+    if (off < best.offKm) best = { alongKm: cum[i - 1] + t * (cum[i] - cum[i - 1]), offKm: off, side: bx * py - by * px > 0 ? "left" : "right" };
   }
   return best;
 }

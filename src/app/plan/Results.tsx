@@ -43,7 +43,7 @@ function PlanCard({ plan, best, live }: { plan: PlanView; best: boolean; live: b
         </div>
         <div className="flex w-24 flex-col items-center justify-center gap-0.5 border-l border-line py-3">
           <span className="field-label">Detour</span>
-          <span className="font-mono text-lg leading-[1.3] font-semibold">+{plan.minutesAdded} min</span>
+          <span className="font-mono text-lg leading-[1.3] font-semibold">{plan.minutesAdded < 1 ? "<1" : `+${Math.round(plan.minutesAdded)}`} min</span>
           <span className="text-[10px] text-muted" translate="no">{live ? "Google Maps" : "estimate"}</span>
         </div>
       </div>
