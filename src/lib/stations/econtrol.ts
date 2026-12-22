@@ -25,7 +25,8 @@ const FUEL_CODE: Record<FuelType, string> = { petrol: "SUP", diesel: "DIE" };
 
 type Raw = {
   id: number;
-  name: string;
+  /** Missing for some stations, e.g. 30252 in Obernondorf. */
+  name?: string | null;
   location: { address: string; postalCode: string; city: string; latitude: number; longitude: number };
   openingHours?: HoursEntry[];
   prices?: { fuelType: string; amount: number }[];
@@ -44,7 +45,7 @@ export async function stationsNear(lat: number, lng: number, fuel: FuelType, sig
   const raw = (await res.json()) as Raw[];
   return raw.map((s) => ({
     id: s.id,
-    name: s.name.trim(),
+    name: s.name?.trim() || "Fuel station",
     address: s.location.address,
     postalCode: s.location.postalCode,
     city: s.location.city,
