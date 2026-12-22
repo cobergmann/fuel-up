@@ -61,7 +61,7 @@ const plan = (routing: RoutingProvider, over: Partial<TripRequest> = {}): Promis
       toPlaceId: "b",
       departure: new Date(),
       rangeKm: 100,
-      arrival: "full",
+      arriveFull: false,
       car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 },
       ...over,
     },
@@ -95,6 +95,49 @@ describe("runPlan with a live route", () => {
   });
 });
 
+describe("runPlan with a top-up", () => {
+  it("measures a dear station in reach, lists the top-up second and calls it the cheapest", async () => {
+    // Range 60 km, so 10 km usable. The dear station at km 6 is off the route and dearer than the usual price.
+    const list = [
+      station(1, "OnRoute", 14.6, 0.05, 1.7),
+      station(8, "Dear", 14.08, 0.5, 1.9),
+      station(9, "Cheap", 14.5, 1, 1.3),
+    ];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(list), { status: 200 }));
+    const routing = new FakeLive();
+    const r = await plan(routing, { rangeKm: 60 });
+    expect(routing.measured.sort()).toEqual(["8", "9"]);
+    if (r.kind !== "plans") throw new Error(r.kind);
+    expect(r.plans[0].stops.every((s) => !s.topUp)).toBe(true);
+    expect(r.plans[0].tag).not.toBe("CHEAPEST");
+    expect(r.plans[1]).toMatchObject({ tag: "CHEAPEST", stops: [{ name: "Dear", topUp: true }, { name: "Cheap", topUp: false }] });
+  });
+});
+
+describe("runPlan with a full tank on arrival", () => {
+  it("measures stations near the destination even above the usual price, and past the destination", async () => {
+    // km 69 at a high price, and 1 km past the end of the route, slightly cheaper.
+    const end = [station(6, "NearEnd", 14.93, 0.5, 1.95), station(7, "PastEnd", 15.013, 0.5, 1.9)];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify([...econtrol, ...end]), { status: 200 }));
+    const routing = new FakeLive();
+    const r = await plan(routing, { rangeKm: 200, arriveFull: true });
+    expect(routing.measured.sort()).toEqual(["3", "6", "7"]);
+    expect(r).toMatchObject({ kind: "plans", plans: [{ lastStopKm: 0, stops: [{ name: "CheapOff" }, { name: "PastEnd" }] }] });
+    expect(await plan(new FakeLive(), { rangeKm: 200 })).toMatchObject({ kind: "no-stop" });
+  });
+
+  it("says how far out the last stop is when none is close enough", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(econtrol), { status: 200 }));
+    const r = await plan(new FakeLive(), { rangeKm: 200, arriveFull: true });
+    expect(r.kind === "plans" && r.plans[0].lastStopKm).toBeGreaterThan(10);
+  });
+
+  it("falls back to no stop when no station works but the tank lasts", async () => {
+    vi.stubGlobal("fetch", async () => new Response("[]", { status: 200 }));
+    expect(await plan(new FakeLive(), { rangeKm: 200, arriveFull: true })).toMatchObject({ kind: "no-stop", noFinalStation: true });
+  });
+});
+
 describe("runPlan through Germany", () => {
   // The bulletin's columns: date, code, country, petrol, diesel.
   const today = new Date().toISOString().slice(0, 10);
@@ -110,7 +153,7 @@ describe("runPlan through Germany", () => {
     vi.resetModules(); // the bulletin is cached per process
     const fresh = await import("./run");
     return fresh.runPlan(
-      { fromPlaceId: "a", toPlaceId: "b", departure: new Date(), rangeKm: 90, arrival: "none", car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 }, ...over },
+      { fromPlaceId: "a", toPlaceId: "b", departure: new Date(), rangeKm: 90, arriveFull: false, car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 }, ...over },
       routing, DEFAULT_SETTINGS, () => {},
     );
   };
@@ -151,7 +194,7 @@ describe("runPlan through Germany", () => {
     const all = { germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
     stub([], 1.9);
     expect(await run(new FakeLive(60, all), { rangeKm: 200 })).toMatchObject({ kind: "no-stop" });
-    expect(await run(new FakeLive(60, all), { rangeKm: 200, arrival: "full" })).toMatchObject({ kind: "no-stop", noAustrianStation: true });
+    expect(await run(new FakeLive(60, all), { rangeKm: 200, arriveFull: true })).toMatchObject({ kind: "no-stop", noFinalStation: true });
   });
 
   it("refuses routes through any other country", async () => {

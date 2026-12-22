@@ -1,7 +1,5 @@
 import type { Settings } from "../settings";
 
-export type ArrivalLevel = "none" | "half" | "full";
-
 export type Opening = (at: Date) => { open: boolean; closesAt: Date | null };
 
 /** A station that sits along the route, with everything the plan needs. */
@@ -35,9 +33,8 @@ export type PlanInput = {
   priceLookup: Date;
   car: Car;
   rangeNowKm: number;
-  arrival: ArrivalLevel;
-  /** Euros the driver buys per stop, or null to fill the tank. */
-  amountEur: number | null;
+  /** Fill up once more close to the destination. */
+  arriveFull: boolean;
   /** Priced, open-or-not stations along the reachable route with their detours. */
   candidates: Candidate[];
   settings: Settings;
@@ -51,8 +48,8 @@ export type Stop = {
   eta: Date;
   mayRise: boolean;
   mightBeClosed: boolean;
-  /** Buys less than the minimum per stop: the trip can't be planned without it. */
-  small: boolean;
+  /** Buys just enough to reach the next, cheaper stop. Every other stop fills the tank. */
+  topUp: boolean;
 };
 
 export type Plan = {
@@ -62,7 +59,7 @@ export type Plan = {
   litres: number;
   cost: number;
   saved: number | null;
-  /** Saving against the usual price, less the value of fuel missing from the arrival wish. For comparing plans. */
+  /** Saving against the usual price. For comparing plans. */
   score: number;
 };
 
