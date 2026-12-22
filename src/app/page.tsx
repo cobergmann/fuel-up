@@ -4,6 +4,7 @@ import { Logo } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { listCars } from "@/lib/cars";
 import { googleMode } from "@/lib/google";
+import { loadSettings } from "@/lib/settings";
 import { PlanApp } from "./plan/PlanApp";
 
 export default function PlanPage() {
@@ -24,5 +25,5 @@ async function Planner() {
   await requireUser();
   const cars = await listCars();
   if (cars.length === 0) redirect("/cars");
-  return <PlanApp cars={cars.map((c) => ({ id: c.id, name: c.modelName, fuel: c.fuel }))} live={googleMode() === "live"} />;
+  return <PlanApp cars={cars.map((c) => ({ id: c.id, name: c.modelName, fuel: c.fuel }))} live={googleMode() === "live"} minStopEur={loadSettings().minStopEur} />;
 }

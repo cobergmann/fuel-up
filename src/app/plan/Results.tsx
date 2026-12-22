@@ -30,7 +30,7 @@ function MapsButton({ href, primary }: { href: string; primary: boolean }) {
   );
 }
 
-function PlanCard({ plan, best, live }: { plan: PlanView; best: boolean; live: boolean }) {
+function PlanCard({ plan, best, live, minStopEur }: { plan: PlanView; best: boolean; live: boolean; minStopEur: number }) {
   return (
     <article className={`overflow-hidden rounded-md border bg-white ${best ? "border-green ring-1 ring-green" : "border-line-strong"}`}>
       <div className="flex items-stretch border-b border-line">
@@ -60,6 +60,7 @@ function PlanCard({ plan, best, live }: { plan: PlanView; best: boolean; live: b
             </div>
           </div>
           {s.mightBeClosed && s.closesAt && <Warn>Closes {clock(s.closesAt)}. Might be shut when you arrive.</Warn>}
+          {s.small && <Warn>Under €{minStopEur}, but this trip doesn’t work without it</Warn>}
           {s.mayRise && <Warn>Price may rise before you get there</Warn>}
         </div>
       ))}
@@ -163,13 +164,18 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
               {result.germanyCheaper && " Right now fuel is cheaper on average in Germany, so filling up there may cost less."}
             </p>
           )}
+          {result.amountTooLow && (
+            <p className="mx-5 mt-3 rounded bg-warn px-3 py-2 text-[13px] leading-[1.4] font-medium">
+              Your fixed amount per stop isn’t enough for this trip, so these plans fill the tank.
+            </p>
+          )}
           {result.departureNotice && (
             <p className="mx-5 mt-3 rounded bg-warn px-3 py-2 text-[13px] leading-[1.4] font-medium">
               Prices shown are as of now. Stations may raise prices only once a day, at 12:00, but may lower them at any time. Results are most reliable if you leave now.
             </p>
           )}
           <div className="mx-5 mt-5 flex flex-col gap-3">
-            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} />)}
+            {result.plans.map((p, i) => <PlanCard key={i} plan={p} best={i === 0} live={live} minStopEur={result.minStopEur} />)}
           </div>
           <p className="mx-5 mt-4 mb-5 text-xs leading-[1.45] text-muted">
             Prices: E-Control, checked {clock(result.pricesCheckedAt)}. Driving times:{" "}

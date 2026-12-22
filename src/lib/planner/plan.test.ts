@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../settings";
-import { baseline, buildPlans, greedyPlan, noStopNeeded, runsDryInGermany } from "./plan";
+import { baseline, buildPlans, bestPlan, noStopNeeded, runsDryInGermany } from "./plan";
 import { noonBetween, viennaTime } from "./time";
 import type { Candidate, PlanInput } from "./types";
 
@@ -19,66 +19,136 @@ function input(over: Partial<PlanInput> = {}): PlanInput {
     car: { tankL: 48, consumption: 7.2 },
     rangeNowKm: 100,
     arrival: "none",
+    amountEur: null,
     candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0.5), station("C", 200, 1.55, 3), station("D", 250, 1.7)],
     settings: DEFAULT_SETTINGS,
     ...over,
   };
 }
 
-describe("greedyPlan", () => {
-  it("on-route plan fills once at the cheapest reachable station", () => {
-    const p = greedyPlan(input(), 1);
+describe("best plan for a detour limit", () => {
+  const stopsOf = (p: ReturnType<typeof bestPlan>) => {
     if ("kind" in p) throw new Error("expected a plan");
-    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([["B", 18]]);
-    expect(p.cost).toBeCloseTo(28.8);
+    return p.stops.map((s) => [s.station.id, s.litres]);
+  };
+
+  it("fills the tank once at the cheapest reachable station", () => {
+    const p = bestPlan(input(), 1);
+    expect(stopsOf(p)).toEqual([["B", 44]]);
+    expect("stops" in p && p.cost).toBeCloseTo(70.4);
   });
 
-  it("buys just enough to reach a cheaper station ahead when that saves at least €1", () => {
+  it("buys the minimum as a bridge to a much cheaper station, then fills up", () => {
     const i = input();
     i.candidates = i.candidates.map((s) => (s.id === "C" ? { ...s, price: 1.3 } : s));
-    const p = greedyPlan(i, 5);
-    if ("kind" in p) throw new Error("expected a plan");
-    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([
-      ["B", 10.8],
-      ["C", 7.2],
-    ]);
+    // €20 at €1.60 is 12.5 L, more than the 10.8 L it takes to reach C.
+    expect(stopsOf(bestPlan(i, 5))).toEqual([["B", 12.5], ["C", 42.7]]);
   });
 
-  it("buys everything at once when waiting for a cheaper station saves under €1", () => {
-    const p = greedyPlan(input(), 5);
-    if ("kind" in p) throw new Error("expected a plan");
-    expect(p.stops.map((s) => [s.station.id, s.litres])).toEqual([["B", 18]]);
+  it("does not add a stop that saves under €3", () => {
+    expect(stopsOf(bestPlan(input({ candidates: [station("B", 45, 1.6), station("C", 200, 1.55)] }), 5))).toHaveLength(1);
   });
 
-  it("drives past a small top-up right after filling up", () => {
-    const p = greedyPlan(
-      input({ routeKm: 900, rangeNowKm: 60, candidates: [station("A", 10, 1.5), station("B", 40, 1.6), station("C", 600, 1.7)] }),
-      5,
-    );
+  it("never plans the tiny top-ups of a cheapest-next-station search", () => {
+    // Vienna to western Germany: 34 L, then 6.5 L and 1.2 L where three stops were allowed.
+    const candidates = [station("JET", 20, 1.566), station("Oed", 120, 1.565), station("Valentin", 139, 1.593), station("Border", 270, 1.62)];
+    const p = bestPlan(input({ routeKm: 720, rangeNowKm: 210, arrival: "half", candidates }), 5, 1.757);
     if ("kind" in p) throw new Error("expected a plan");
-    expect(p.stops.map((s) => s.station.id)).toEqual(["A", "C"]);
+    expect(p.stops.length).toBeLessThan(3);
+    for (const s of p.stops) expect(s.cost).toBeGreaterThanOrEqual(20);
   });
 
-  it("still buys a small amount when it is the only way to reach the next station", () => {
-    const p = greedyPlan(input({ rangeNowKm: 60, candidates: [station("A", 5, 1.6), station("B", 60, 1.5)] }), 5);
-    if ("kind" in p) throw new Error("expected a plan");
-    expect(p.stops[0].station.id).toBe("A");
-    expect(p.stops[0].litres).toBeLessThan(5);
+  it("buys the minimum, not just enough, when a stop is needed to reach a cheaper one", () => {
+    const p = bestPlan(input({ rangeNowKm: 60, candidates: [station("A", 5, 1.8), station("B", 60, 1.5)] }), 5);
+    expect(stopsOf(p)).toEqual([["A", 11.2], ["B", 36.8]]);
+  });
+
+  it("goes under the minimum only when no other plan works, and marks the stop", () => {
+    // 43.2 L in a 48 L tank at the only station, and the trip needs a little more.
+    const i = input({ routeKm: 600, rangeNowKm: 610, candidates: [station("Only", 10, 1.5)] });
+    expect(bestPlan(i, 5)).toMatchObject({ kind: "no-station" });
+    const { plans } = buildPlans(i, null);
+    expect(plans).toHaveLength(1);
+    expect(plans[0].stops[0]).toMatchObject({ small: true, litres: 4.8 });
+  });
+
+  it("buys the driver's fixed amount, or fills up when that can't cover the trip", () => {
+    const fixed = buildPlans(input({ amountEur: 30 }), null);
+    expect(fixed.amountTooLow).toBe(false);
+    expect(fixed.plans[0].stops[0].cost).toBeCloseTo(30, 0);
+    const long = buildPlans(input({ routeKm: 600, amountEur: 20, candidates: [station("Only", 40, 1.6)] }), null);
+    expect(long.amountTooLow).toBe(true);
+    expect(long.plans[0].stops[0].litres).toBeGreaterThan(40);
+  });
+
+  it("matches a brute-force search of every sequence", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 200; n++) {
+      const candidates = Array.from({ length: 6 }, (_, k) => station(`S${k}`, Math.round(rnd() * 790) + 5, 1.4 + Math.round(rnd() * 400) / 1000));
+      const i = input({ routeKm: 800, rangeNowKm: 100 + rnd() * 400, candidates });
+      const c = 0.072;
+      const reserve = 3.6;
+      const usual = 1.7;
+      const sorted = [...candidates].sort((a, b) => a.routeKm - b.routeKm);
+      // Best score per number of stops, then the €3 rule on equal litres, step by step.
+      type Found = { score: number; litres: number; cost: number };
+      const byCount: Found[][] = [[], [], []];
+      const walk = (k: number, at: number, chosen: number, left: number, sum: Found) => {
+        const s = sorted[k];
+        const price = s.price!;
+        const room = Math.floor((48 - at) * 10 + 1e-6) / 10;
+        const least = Math.ceil((20 / price) * 10 - 1e-6) / 10;
+        if (at < reserve - 1e-6 || room < least) return;
+        const add = (l: number): Found => ({ score: sum.score + l * (usual - price), litres: sum.litres + l, cost: sum.cost + l * price });
+        if (at + room - (800 - s.routeKm) * c >= reserve - 1e-6) byCount[chosen].push(add(room));
+        if (!left) return;
+        for (let j = k + 1; j < sorted.length; j++) {
+          const leg = (sorted[j].routeKm - s.routeKm) * c;
+          walk(j, at + room - leg, chosen + 1, left - 1, add(room));
+          const bridge = Math.max(least, Math.ceil((leg + reserve - at) * 10 - 1e-6) / 10);
+          if (bridge < room && sorted[j].price! < price) walk(j, at + bridge - leg, chosen + 1, left - 1, add(bridge));
+        }
+      };
+      sorted.forEach((s, k) => walk(k, i.rangeNowKm * c - s.routeKm * c, 0, 2, { score: 0, litres: 0, cost: 0 }));
+      let top: Found | null = null;
+      let topCount = 0;
+      byCount.forEach((list, count) => {
+        const than = top;
+        const net = (f: Found) =>
+          than ? f.score - Math.max(0, f.litres - than.litres) * Math.max(0, usual - f.cost / f.litres) - 3 * (count - topCount) : f.score;
+        const first = [...list].sort((x, y) => net(y) - net(x))[0];
+        if (first && (!than || net(first) > than.score + 1e-6)) {
+          top = first;
+          topCount = count;
+        }
+      });
+      const p = bestPlan(i, 5, usual);
+      if ("kind" in p) expect(top).toBeNull();
+      else expect(p.score).toBeCloseTo(top!.score, 5);
+    }
+  });
+
+  it("stays fast with hundreds of stations", () => {
+    const candidates = Array.from({ length: 400 }, (_, k) => station(`S${k}`, 1 + k * 1.7, 1.5 + ((k * 37) % 100) / 500, (k % 10) / 2));
+    const t = performance.now();
+    buildPlans(input({ routeKm: 700, rangeNowKm: 200, candidates }), null);
+    expect(performance.now() - t).toBeLessThan(3000);
   });
 
   it("keeps a short on-route stop under one minute", () => {
-    const p = greedyPlan(input(), 1);
+    const p = bestPlan(input(), 1);
     expect("stops" in p && p.minutesAdded).toBe(0.5);
   });
 
   it("reports no station when nothing priced is in range", () => {
-    const p = greedyPlan(input({ candidates: [station("far", 200, 1.5)] }), 5);
+    const p = bestPlan(input({ candidates: [station("far", 200, 1.5)] }), 5);
     expect(p).toEqual({ kind: "no-station", atKm: 0 });
   });
 
   it("never uses a station closed at arrival", () => {
     const closed = () => ({ open: false, closesAt: null });
-    const p = greedyPlan(input({ candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0, { opening: closed })] }), 5);
+    const p = bestPlan(input({ candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0, { opening: closed })] }), 5);
     if ("kind" in p) throw new Error("expected a plan");
     expect(p.stops[0].station.id).toBe("A");
   });
@@ -86,7 +156,7 @@ describe("greedyPlan", () => {
   it("warns when the station closes within 30 minutes of arrival", () => {
     const eta = new Date("2026-12-21T08:27:00Z"); // 45 km at 100 km/h
     const opening = () => ({ open: true, closesAt: new Date(eta.getTime() + 20 * 60_000) });
-    const p = greedyPlan(input({ candidates: [station("B", 45, 1.6, 0, { opening })] }), 5);
+    const p = bestPlan(input({ candidates: [station("B", 45, 1.6, 0, { opening })] }), 5);
     if ("kind" in p) throw new Error("expected a plan");
     expect(p.stops[0].mightBeClosed).toBe(true);
   });
@@ -104,11 +174,18 @@ describe("baseline and plan selection", () => {
   });
 
   it("drops a plan that saves under €1 more than a faster plan", () => {
-    const i = input();
+    const i = input({ candidates: [station("A", 30, 1.8), station("B", 45, 1.6, 0.5), station("C", 50, 1.59, 3)] });
     const b = baseline(i, [{ id: "A", name: "A", routeKm: 30, price: 1.8, estimated: false }]);
     const { plans } = buildPlans(i, b);
-    expect(plans).toHaveLength(1);
-    expect(plans[0].saved).toBeCloseTo(3.6);
+    expect(plans.map((p) => p.stops.map((s) => s.station.id))).toEqual([["B"]]);
+    expect(plans[0].saved).toBeCloseTo(8.8); // 44 L at €0.20 less
+  });
+
+  it("does not count fuel left over at the end as what an extra stop saves", () => {
+    // B then C saves €13.18 on 55 L, B alone €8.80 on 44 L: only €1.70 more on the same litres.
+    const i = input();
+    const b = baseline(i, [{ id: "A", name: "A", routeKm: 30, price: 1.8, estimated: false }]);
+    expect(buildPlans(i, b).plans.every((p) => p.stops.length === 1)).toBe(true);
   });
 
   it("drops plans that save under €1 against the baseline", () => {
@@ -140,18 +217,18 @@ describe("long stretches in Germany", () => {
   const austria = [station("S50", 50, 1.5), station("S120", 120, 1.52), station("S200", 200, 1.54), station("S260", 260, 1.56), station("S290", 290, 1.7)];
 
   it("keeps the last stop for a station the destination can be reached from", () => {
-    const p = greedyPlan(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), 1);
+    const p = bestPlan(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), 1);
     expect("stops" in p && p.stops[p.stops.length - 1].station.id).toBe("S290");
   });
 
   it("settles for less than half a tank when the last station is too far behind", () => {
-    const p = greedyPlan(input({ routeKm: 800, rangeNowKm: 150, arrival: "half", candidates: austria }), 1);
+    const p = bestPlan(input({ routeKm: 800, rangeNowKm: 150, arrival: "half", candidates: austria }), 1);
     expect("stops" in p && p.stops.length).toBeGreaterThan(0);
   });
 
   it("does not fail or add a tiny stop when the last station would only top up", () => {
     const candidates = [station("Cheap", 5, 1.5), station("Border", 10, 1.7)];
-    const p = greedyPlan(input({ routeKm: 150, rangeNowKm: 120, arrival: "full", candidates }), 1);
+    const p = bestPlan(input({ routeKm: 150, rangeNowKm: 120, arrival: "full", candidates }), 1);
     expect("stops" in p && p.stops.map((s) => s.station.id)).toEqual(["Cheap"]);
   });
 

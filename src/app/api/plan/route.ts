@@ -8,6 +8,8 @@ import { supabaseServer } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
 
+const MAX_AMOUNT_EUR = 500;
+
 type Body = {
   fromPlaceId?: string;
   toPlaceId?: string;
@@ -17,6 +19,7 @@ type Body = {
   rangeKm?: number;
   departure?: string | null;
   arrival?: ArrivalLevel;
+  amountEur?: number | null;
 };
 
 function bad(message: string, status = 400) {
@@ -43,6 +46,10 @@ export async function POST(request: Request) {
   const rangeKm = Number(body.rangeKm);
   if (!Number.isFinite(rangeKm) || rangeKm < 0 || rangeKm > 2000) return bad("Enter the range from your dashboard in km.");
   const arrival: ArrivalLevel = body.arrival === "half" || body.arrival === "full" ? body.arrival : "none";
+  const amountEur = body.amountEur == null ? null : Number(body.amountEur);
+  if (amountEur !== null && !(amountEur >= settings.minStopEur && amountEur <= MAX_AMOUNT_EUR)) {
+    return bad(`Enter an amount per stop between €${settings.minStopEur} and €${MAX_AMOUNT_EUR}.`);
+  }
 
   const now = Date.now();
   const departure = body.departure ? new Date(body.departure) : new Date(now);
@@ -74,6 +81,7 @@ export async function POST(request: Request) {
             departure,
             rangeKm,
             arrival,
+            amountEur,
             car: { name: car.modelName, fuel: car.fuel, tankL: car.tankL, consumption: car.consumption },
           },
           routingProvider(),

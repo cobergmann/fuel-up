@@ -17,8 +17,10 @@ export type Settings = {
   detourLimitsMin: number[];
   searchSpacingKm: number;
   maxStops: number;
-  /** A stop that would buy less than this is skipped (drive past), except the last allowed stop. */
-  minPurchaseL: number;
+  /** A stop buys at least this much, unless the trip can't be planned otherwise. */
+  minStopEur: number;
+  /** What each extra stop has to save over a plan with fewer stops. */
+  extraStopEur: number;
   minPlanGapEur: number;
   motorwaySurcharge: number;
   closingWarningMin: number;
@@ -36,7 +38,8 @@ export function loadSettings(): Settings {
     detourLimitsMin: [num("ON_ROUTE_DETOUR_MIN", 1), num("DETOUR_LIMIT_2_MIN", 2), num("DETOUR_LIMIT_3_MIN", 5)],
     searchSpacingKm: num("SEARCH_SPACING_KM", 3),
     maxStops: num("MAX_STOPS", 3),
-    minPurchaseL: num("MIN_PURCHASE_L", 5),
+    minStopEur: num("MIN_STOP_EUR", 20),
+    extraStopEur: num("EXTRA_STOP_EUR", 3),
     minPlanGapEur: num("MIN_PLAN_GAP_EUR", 1),
     motorwaySurcharge: num("MOTORWAY_SURCHARGE", 0.15),
     closingWarningMin: num("CLOSING_WARNING_MIN", 30),

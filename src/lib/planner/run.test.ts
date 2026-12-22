@@ -117,12 +117,12 @@ describe("runPlan through Germany", () => {
 
   it("fills up before the border, even for a saving under €1, and compares with the German average", async () => {
     const urls: string[] = [];
-    stub([before], 1.9, urls);
+    stub([before], 1.66, urls);
     const r = await run(new FakeLive(60, german), {});
     expect(r.kind).toBe("plans");
     if (r.kind !== "plans") return;
     expect(r.plans[0].stops.map((s) => s.name)).toEqual(["BeforeBorder"]);
-    expect(r.baseline).toMatchObject({ german: true, estimated: true, price: 1.9 });
+    expect(r.baseline).toMatchObject({ german: true, estimated: true, price: 1.66 });
     expect(r.plans[0].saved).toBeLessThan(1);
     expect(r.germanyCheaper).toBe(false);
     // Prices are asked for up to the border and at the end of the stretch only (0, 3, 6, 9, 10 km).
