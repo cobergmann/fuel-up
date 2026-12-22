@@ -263,6 +263,34 @@ export async function runPlan(
   }
   const base = computeBaseline(input, baselineStations);
 
+  // Diagnostics for checking a plan against reality (Vercel → Logs, search "plan-debug").
+  // Every station near the route that could be on it: where it is, its detour and price.
+  const warnKm = Math.max(0, req.rangeKm - settings.lowFuelWarningKm);
+  console.log(
+    "plan-debug",
+    JSON.stringify({
+      routeKm: round(route.distanceKm, 1),
+      warnKm,
+      measured: detours.size,
+      stations: [
+        ...near.map((x) => ({ x, id: String(x.s.id), price: x.s.price, mw: linked.get(x.s.id)?.motorway ?? false })),
+        ...osmNear.map((x) => ({ x, id: `osm:${x.s.id}`, price: null, mw: x.s.motorway })),
+      ]
+        .filter((e) => e.x.offKm <= 1)
+        .sort((a, b) => a.x.routeKm - b.x.routeKm)
+        .map((e) => ({
+          n: (e.x.s.name ?? "").slice(0, 28),
+          km: round(e.x.routeKm, 1),
+          off: round(e.x.offKm, 2),
+          d: detours.get(e.id) ?? null,
+          p: e.price,
+          mw: e.mw,
+          osm: e.id.startsWith("osm:"),
+        })),
+      baseline: base?.stops.map((s) => ({ n: s.station.name, km: round(s.station.routeKm, 1), p: s.station.price, est: s.station.estimated, l: s.litres })) ?? null,
+    }),
+  );
+
   // 7. Plans.
   const { plans, failure, noSaving } = buildPlans(input, base);
   if (noSaving && base) {
