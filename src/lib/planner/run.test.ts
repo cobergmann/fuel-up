@@ -95,6 +95,25 @@ describe("runPlan with a live route", () => {
   });
 });
 
+describe("runPlan with a top-up", () => {
+  it("measures a dear station in reach, lists the top-up second and calls it the cheapest", async () => {
+    // Range 60 km, so 10 km usable. The dear station at km 6 is off the route and dearer than the usual price.
+    const list = [
+      station(1, "OnRoute", 14.6, 0.05, 1.7),
+      station(8, "Dear", 14.08, 0.5, 1.9),
+      station(9, "Cheap", 14.5, 1, 1.3),
+    ];
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(list), { status: 200 }));
+    const routing = new FakeLive();
+    const r = await plan(routing, { rangeKm: 60 });
+    expect(routing.measured.sort()).toEqual(["8", "9"]);
+    if (r.kind !== "plans") throw new Error(r.kind);
+    expect(r.plans[0].stops.every((s) => !s.topUp)).toBe(true);
+    expect(r.plans[0].tag).not.toBe("CHEAPEST");
+    expect(r.plans[1]).toMatchObject({ tag: "CHEAPEST", stops: [{ name: "Dear", topUp: true }, { name: "Cheap", topUp: false }] });
+  });
+});
+
 describe("runPlan with a full tank on arrival", () => {
   it("measures stations near the destination even above the usual price, and past the destination", async () => {
     // km 69 at a high price, and 1 km past the end of the route, slightly cheaper.

@@ -48,6 +48,8 @@ export type Stop = {
   eta: Date;
   mayRise: boolean;
   mightBeClosed: boolean;
+  /** Buys just enough to reach the next, cheaper stop. Every other stop fills the tank. */
+  topUp: boolean;
 };
 
 export type Plan = {

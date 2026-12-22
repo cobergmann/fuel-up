@@ -7,7 +7,7 @@ import { TripHeader, type HeaderInfo } from "./TripHeader";
 
 type Props = { header: HeaderInfo; result: PlanResult; live: boolean; onBack: () => void; onRetry: () => void };
 
-const WORDS = ["No", "One", "Two", "Three"];
+const WORDS = ["No", "One", "Two", "Three", "Four"];
 
 function Warn({ children }: { children: ReactNode }) {
   return (
@@ -36,9 +36,9 @@ function PlanCard({ plan, best, live, fullWithinKm }: { plan: PlanView; best: bo
       <div className="flex items-stretch border-b border-line">
         <div className="flex flex-1 flex-col gap-0.5 px-4 py-3">
           <span className="field-label">{plan.tag}</span>
-          <span className={`flex items-baseline gap-1.5 ${best ? "text-green" : ""}`}>
-            <span className="font-mono text-[28px] leading-[1.1] font-semibold">{plan.saved === null ? "–" : euro(Math.max(plan.saved, 0))}</span>
-            <span className="text-[15px] font-medium">saved</span>
+          <span className={`flex items-baseline gap-1.5 ${best && (plan.saved ?? 0) >= 0 ? "text-green" : ""}`}>
+            <span className="font-mono text-[28px] leading-[1.1] font-semibold">{plan.saved === null ? "–" : euro(Math.abs(plan.saved))}</span>
+            <span className="text-[15px] font-medium">{plan.saved !== null && plan.saved < 0 ? "more than usual" : "saved"}</span>
           </span>
         </div>
         <div className="flex w-24 flex-col items-center justify-center gap-0.5 border-l border-line py-3">
@@ -59,6 +59,9 @@ function PlanCard({ plan, best, live, fullWithinKm }: { plan: PlanView; best: bo
               <span className="text-right">at {clock(s.eta)}</span>
             </div>
           </div>
+          {s.topUp && plan.stops[i + 1] && (
+            <p className="mx-4 mt-2 text-[13px] leading-[1.4] font-semibold">Top up only: just enough to reach {plan.stops[i + 1].name}, where you fill up for less.</p>
+          )}
           {s.mightBeClosed && s.closesAt && <Warn>Closes {clock(s.closesAt)}. Might be shut when you arrive.</Warn>}
           {s.mayRise && <Warn>Price may rise before you get there</Warn>}
         </div>
@@ -77,7 +80,7 @@ function HowWeChose({ rules: r }: { rules: RulesView }) {
     <details className="mx-5 mt-4 text-[13px] leading-[1.45] text-muted">
       <summary className="cursor-pointer py-2 font-semibold text-ink">How we choose stops</summary>
       <ul className="flex list-disc flex-col gap-1 pl-4">
-        <li>We fill the tank at every stop.</li>
+        <li>We fill the tank at every stop. If a cheaper station comes after a dearer one, we may add one more plan: buy just enough to reach the cheaper one with your reserve intact, then fill up there.</li>
         <li>If you want to arrive with a full tank, we look for the last stop within {r.fullTankWithinKm} km of your destination, and suggest it even if it saves nothing.</li>
         <li>An extra stop has to save you €{r.extraStopEur} more, on the same litres. We plan {r.maxStops} at most.</li>
         <li>You always keep {r.safetyReserveKm} km of range in reserve.</li>

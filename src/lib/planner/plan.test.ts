@@ -118,6 +118,7 @@ describe("best plan for a detour limit", () => {
     const candidates = Array.from({ length: 400 }, (_, k) => station(`S${k}`, 1 + k * 1.7, 1.5 + ((k * 37) % 100) / 500, (k % 10) / 2));
     const t = performance.now();
     buildPlans(input({ routeKm: 700, rangeNowKm: 200, candidates }), null);
+    buildPlans(input({ routeKm: 700, rangeNowKm: 60, arriveFull: true, candidates }), null);
     expect(performance.now() - t).toBeLessThan(3000);
   });
 
@@ -185,6 +186,104 @@ describe("baseline and plan selection", () => {
   it("no stop needed when range covers trip and reserve", () => {
     expect(noStopNeeded(input({ rangeNowKm: 360 }))).toBe(true);
     expect(noStopNeeded(input({ rangeNowKm: 340 }))).toBe(false);
+  });
+});
+
+describe("top-up stops", () => {
+  const show = (r: ReturnType<typeof buildPlans>) => r.plans.map((p) => p.stops.map((s) => [s.station.id, s.litres, s.topUp]));
+  const base = (i: PlanInput, price: number) => baseline(i, [{ id: "Usual", name: "Usual", routeKm: 5, price, estimated: false }]);
+  const dearThenCheap = [station("Dear", 5, 1.8), station("Cheap", 60, 1.4)];
+
+  it("adds a plan that buys just enough to reach a much cheaper station, after the default", () => {
+    const i = input({ rangeNowKm: 60, candidates: dearThenCheap });
+    // 55 km to Cheap plus the 50 km reserve, less the 55 km left at Dear: 50 km, 3.6 L.
+    expect(show(buildPlans(i, base(i, 1.8)))).toEqual([[["Dear", 44, false]], [["Dear", 3.6, true], ["Cheap", 44.4, false]]]);
+  });
+
+  it("works however little the top-up buys", () => {
+    const i = input({ rangeNowKm: 109, candidates: dearThenCheap });
+    const p = buildPlans(i, base(i, 1.8)).plans.at(-1)!;
+    expect(p.stops.map((s) => s.litres)).toEqual([0.1, 44.3]);
+  });
+
+  it("is not beaten by having no baseline to compare with", () => {
+    const r = buildPlans(input({ rangeNowKm: 60, candidates: [dearThenCheap[0], station("Cheap", 60, 1.4, 4)] }), null);
+    expect(show(r).at(-1)).toEqual([["Dear", 3.6, true], ["Cheap", 44.4, false]]);
+    expect(r.plans[0].stops.some((s) => s.topUp)).toBe(false);
+  });
+
+  it("adds none when the cheaper station is in reach anyway, dearer, or saves too little", () => {
+    const topUps = (over: Partial<PlanInput>) => {
+      const i = input(over);
+      return buildPlans(i, base(i, 1.8)).plans.filter((p) => p.stops.some((s) => s.topUp));
+    };
+    expect(topUps({ rangeNowKm: 200, candidates: dearThenCheap })).toEqual([]);
+    expect(topUps({ rangeNowKm: 60, candidates: [station("A", 5, 1.7), station("B", 60, 1.75)] })).toEqual([]);
+    expect(topUps({ rangeNowKm: 60, candidates: [station("A", 5, 1.7), station("B", 60, 1.65)] })).toEqual([]);
+  });
+
+  it("works with a full tank on arrival, up to three stops", () => {
+    const i = input({ rangeNowKm: 60, arriveFull: true, candidates: [...dearThenCheap, station("End", 295, 1.7)] });
+    expect(show(buildPlans(i, base(i, 1.8))).at(-1)).toEqual([["Dear", 3.6, true], ["Cheap", 44.4, false], ["End", 16.9, false]]);
+  });
+
+  it("finds the best top-up in an exhaustive search, so nothing hidden blocks one", () => {
+    let seed = 5;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const usual = 1.6;
+    let seen = 0;
+    for (let n = 0; n < 300; n++) {
+      const list = Array.from({ length: 8 }, (_, k) => station(`S${k}`, 3 + rnd() * 290, 1.3 + rnd() * 0.6)).sort((a, b) => a.routeKm - b.routeKm);
+      const start = 55 + rnd() * 150;
+      const i = input({ rangeNowKm: start, candidates: list, settings: { ...DEFAULT_SETTINGS, maxStops: 2 } });
+      let top = -Infinity;
+      for (const a of list)
+        for (const b of list) {
+          const needed = Math.ceil((b.routeKm + 50 - start) * 0.72 - 1e-6) / 10;
+          if (b.routeKm <= a.routeKm || b.price! >= a.price! || a.routeKm > start - 50 || needed < 0.1) continue;
+          const atA = (start - a.routeKm) * 0.072;
+          if (needed >= Math.floor((48 - atA) * 10 + 1e-6) / 10) continue;
+          const atB = (start - b.routeKm) * 0.072 + needed;
+          top = Math.max(top, needed * (usual - a.price!) + (Math.floor((48 - atB) * 10 + 1e-6) / 10) * (usual - b.price!));
+        }
+      const p = bestPlan(i, 5, usual, Infinity, true);
+      if ("kind" in p) expect(top).toBe(-Infinity);
+      else if (p.stops.length) {
+        expect(p.score).toBeCloseTo(top, 5);
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(100);
+  });
+
+  it("keeps the reserve, fills up after every top-up, and never comes without a default", () => {
+    let seed = 11;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    let seen = 0;
+    for (let n = 0; n < 300; n++) {
+      const candidates = Array.from({ length: 8 }, (_, k) => station(`S${k}`, 3 + rnd() * 590, 1.3 + rnd() * 0.6, rnd() * 5));
+      const i = input({ routeKm: 600, rangeNowKm: 55 + rnd() * 250, arriveFull: n % 2 === 0, candidates });
+      const { plans } = buildPlans(i, n % 3 ? base(i, 1.7) : null);
+      const withTopUp = plans.filter((p) => p.stops.some((s) => s.topUp));
+      expect(withTopUp.length).toBeLessThanOrEqual(1);
+      if (!withTopUp.length) continue;
+      seen++;
+      expect(plans.length).toBeGreaterThan(1);
+      let fuel = i.rangeNowKm * 0.072;
+      let km = 0;
+      withTopUp[0].stops.forEach((s, k, all) => {
+        fuel -= (s.station.routeKm - km) * 0.072;
+        km = s.station.routeKm;
+        expect(fuel).toBeGreaterThanOrEqual(3.6 - 1e-6);
+        fuel += s.litres;
+        if (!s.topUp) return expect(fuel).toBeGreaterThan(47.89);
+        expect(all[k + 1].topUp).toBe(false);
+        expect(all[k + 1].price).toBeLessThan(s.price);
+        expect(fuel - (all[k + 1].station.routeKm - km) * 0.072).toBeLessThan(3.7 + 1e-6);
+      });
+      expect(fuel - (600 - km) * 0.072).toBeGreaterThanOrEqual(3.6 - 1e-6);
+    }
+    expect(seen).toBeGreaterThan(20);
   });
 });
 

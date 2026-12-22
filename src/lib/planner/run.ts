@@ -8,7 +8,7 @@ import { boxAround, linkEControl, type Linked, type MasterStation } from "../sta
 import { openingFromHours, type HoursEntry } from "../stations/opening";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
-import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, round, runsDryInGermany } from "./plan";
+import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, noStopNeeded, planValue, round, runsDryInGermany } from "./plan";
 import type { BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
 /** Stations further than this from the route line are never worth a 5-minute detour. */
@@ -26,6 +26,8 @@ const WINDOW_KM = 10;
 const MEASURE_PER_WINDOW = 2;
 /** For a full tank on arrival: stations measured near the destination, whatever they cost. */
 const MEASURE_AT_END = 4;
+/** When the trip needs fuel: stations measured within the range left now, whatever they cost. One may be the only way to a cheaper one. */
+const MEASURE_IN_REACH = 2;
 /** Where a driver could stop in Germany, for the baseline: we don't know the real stations. */
 const GERMAN_STATION_EVERY_KM = 10;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
@@ -63,10 +65,12 @@ export type StopView = {
   closesAt: string | null;
   mayRise: boolean;
   mightBeClosed: boolean;
+  /** Buys just enough to reach the next stop, instead of filling up. */
+  topUp: boolean;
 };
 
 export type PlanView = {
-  tag: "CHEAPEST" | "SMALL DETOUR" | "ON THE ROUTE";
+  tag: "CHEAPEST" | "SMALL DETOUR" | "ON THE ROUTE" | "TOP UP FIRST";
   saved: number | null;
   minutesAdded: number;
   cost: number;
@@ -305,8 +309,9 @@ export async function runPlan(
   };
 
   // 5. Detours. On-route stations get a fixed short stop. Each measured detour costs two Route
-  // Matrix elements, so on a live route only stations that could win are measured: priced, cheaper
+  // Matrix elements, so on a live route only stations that could win are measured: priced, open, cheaper
   // than the baseline price, and among the MEASURE_PER_WINDOW cheapest per WINDOW_KM of route.
+  // Within the range left now, a dearer one may be needed to get anywhere, or to reach a cheaper one.
   // The last stop for a full tank is made whatever it saves, so the cheapest open stations near
   // the destination are always measured.
   emit({ type: "detours", stations: near.length + osmNear.length });
@@ -315,8 +320,10 @@ export async function runPlan(
   for (const x of osmNear) if (onRoute(x)) detours.set(`osm:${x.s.id}`, ON_ROUTE_STOP_MIN);
   let offRoute = near.filter((x) => !onRoute(x));
   const cheapestFirst = (a: (typeof near)[number], b: (typeof near)[number]) => a.s.price! - b.s.price! || a.offKm - b.offKm;
+  const pricedAndOpen = (x: (typeof near)[number]) =>
+    x.s.price !== null && openingOf(x.s)(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open;
   const lastStopStations = (list: (typeof near)[number][]) => {
-    const open = list.filter((x) => x.s.price !== null && openingOf(x.s)(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open);
+    const open = list.filter(pricedAndOpen);
     const close = open.filter((x) => route.distanceKm - x.routeKm <= settings.fullTankWithinKm);
     // None close enough: the nearest ones further out.
     return close.length ? close.sort(cheapestFirst).slice(0, MEASURE_AT_END) : open.sort((a, b) => b.routeKm - a.routeKm).slice(0, MEASURE_AT_END);
@@ -324,8 +331,14 @@ export async function runPlan(
   if (live) {
     const cap = baselineOf(detours)?.price ?? Infinity;
     const measure = new Set<(typeof near)[number]>(req.arriveFull ? lastStopStations(offRoute) : []);
+    const usableKm = req.rangeKm - settings.safetyReserveKm;
+    const inReach = near.filter((x) => x.routeKm <= usableKm && pricedAndOpen(x));
+    // Only those cheaper than what is on the route there anyway.
+    const onRoutePrice = Math.min(...inReach.filter(onRoute).map((x) => x.s.price!));
+    if (usableKm < route.distanceKm)
+      for (const x of inReach.filter((x) => !onRoute(x) && x.s.price! < onRoutePrice).sort(cheapestFirst).slice(0, MEASURE_IN_REACH)) measure.add(x);
     const windows = new Map<number, typeof offRoute>();
-    for (const x of offRoute.filter((x) => x.s.price !== null && x.s.price < cap)) {
+    for (const x of offRoute.filter((x) => pricedAndOpen(x) && x.s.price! < cap)) {
       const w = Math.floor(x.routeKm / WINDOW_KM);
       windows.set(w, [...(windows.get(w) ?? []), x]);
     }
@@ -434,11 +447,20 @@ export async function runPlan(
     };
   }
 
-  // Best saving first. The first plan is the cheapest when there is a choice; the others
-  // are named by their detour.
-  const sorted = [...plans].sort((a, b) => (b.saved ?? 0) - (a.saved ?? 0));
-  const view = (p: Plan, i: number): PlanView => ({
-    tag: i === 0 && sorted.length > 1 ? "CHEAPEST" : p.minutesAdded < settings.onRouteDetourMin ? "ON THE ROUTE" : i === 0 ? "CHEAPEST" : "SMALL DETOUR",
+  // Best saving first, except that a plan with a top-up never comes first: filling up is the default.
+  // The cheapest is named so wherever it stands; the others are named by what sets them apart.
+  const hasTopUp = (p: Plan) => p.stops.some((s) => s.topUp);
+  const sorted = [...plans].sort((a, b) => planValue(b) - planValue(a));
+  const cheapest = sorted[0];
+  const first = sorted.findIndex((p) => !hasTopUp(p));
+  sorted.unshift(...sorted.splice(first, 1));
+  const tag = (p: Plan): PlanView["tag"] => {
+    const onRoute = p.minutesAdded < settings.onRouteDetourMin;
+    if (p === cheapest && (sorted.length > 1 || !onRoute)) return "CHEAPEST";
+    return hasTopUp(p) ? "TOP UP FIRST" : onRoute ? "ON THE ROUTE" : "SMALL DETOUR";
+  };
+  const view = (p: Plan): PlanView => ({
+    tag: tag(p),
     saved: p.saved,
     minutesAdded: p.minutesAdded,
     cost: p.cost,
@@ -453,6 +475,7 @@ export async function runPlan(
       closesAt: s.station.opening(s.eta).closesAt?.toISOString() ?? null,
       mayRise: s.mayRise,
       mightBeClosed: s.mightBeClosed,
+      topUp: s.topUp,
     })),
     lastStopKm: round(route.distanceKm - p.stops[p.stops.length - 1].station.routeKm, 0),
     mapsUrl: mapsUrl(route.origin, route.destination, p.stops.map((s) => s.station)),

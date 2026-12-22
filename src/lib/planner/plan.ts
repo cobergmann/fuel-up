@@ -27,6 +27,7 @@ function etaFor(input: PlanInput, km: number, detourShiftMin: number): Date {
 }
 
 /** Litres are planned in the 0.1 L steps we show. */
+const upTo01 = (l: number) => Math.ceil(l * 10 - EPS) / 10;
 const downTo01 = (l: number) => Math.floor(l * 10 + EPS) / 10;
 
 /**
@@ -54,12 +55,16 @@ function scoreOn(litres: number, p: { score: number; litres: number; cost: numbe
  * price. Every stop fills the tank. Each extra stop has to earn extraStopEur more than the best
  * plan with fewer stops, on the same litres. The last stop is at most `lastStopWithinKm` before
  * the destination.
+ *
+ * With `topUp`, the best plan with a top-up stop instead: one that buys just enough to reach a
+ * cheaper station with the reserve intact, and fills up there. No smallest amount applies to it.
  */
 export function bestPlan(
   input: PlanInput,
   detourLimitMin: number,
   usual = usualPrice(input, null),
   lastStopWithinKm = input.arriveFull ? input.settings.fullTankWithinKm : Infinity,
+  topUp = false,
 ): Plan | PlanFailure {
   const { car, routeKm: D, settings } = input;
   const c = litresPerKm(input);
@@ -81,7 +86,7 @@ export function bestPlan(
   const cheapestFrom = new Array<number>(pool.length + 1).fill(Infinity);
   for (let i = pool.length - 1; i >= 0; i--) cheapestFrom[i] = Math.min(pool[i].price!, cheapestFrom[i + 1]);
 
-  type Picked = { i: number; litres: number }[];
+  type Picked = { i: number; litres: number; topUp: boolean }[];
   type Best = { picked: Picked; score: number; litres: number; cost: number; net: number; minutes: number };
   /** The best plan with fewer stops than the ones being searched. */
   let fewer: Best | null = null;
@@ -90,7 +95,7 @@ export function bestPlan(
   const visit = (i: number, at: number, shift: number, more: number, sum: number, picked: Picked) => {
     const { price: p, routeKm: km, detourMin } = pool[i];
     const price = p!;
-    if (!more && D - km > lastStopWithinKm + EPS) return;
+    if (!more && (D - km > lastStopWithinKm + EPS || (topUp && !picked.some((s) => s.topUp)))) return;
     const stopCost = fewer ? settings.extraStopEur * (picked.length + more + 1 - fewer.picked.length) : 0;
     // The most this could still reach: every litre there is room for, at the cheapest price ahead.
     const roomToEnd = car.tankL - at + (D - km) * c;
@@ -101,7 +106,7 @@ export function bestPlan(
     const buy = downTo01(car.tankL - at);
     if (buy < 0.1 || !isOpen(i, shift)) return;
     const total = sum + buy * (usual - price);
-    const all = [...picked, { i, litres: buy }];
+    const all = [...picked, { i, litres: buy, topUp: false }];
 
     if (!more) {
       if (at + buy - (D - km) * c < reserveL - EPS) return;
@@ -122,6 +127,11 @@ export function bestPlan(
       const left = at + buy - (pool[j].routeKm - km) * c;
       if (left < reserveL - EPS) break;
       visit(j, left, shift + detourMin, more - 1, total, all);
+      // The stop after a top-up always fills the tank.
+      const enough = upTo01((pool[j].routeKm - km) * c + reserveL - at);
+      if (!topUp || picked.at(-1)?.topUp || enough < 0.1 || enough >= buy - EPS || pool[j].price! >= price - EPS) continue;
+      const arrive = at + enough - (pool[j].routeKm - km) * c;
+      visit(j, arrive, shift + detourMin, more - 1, sum + enough * (usual - price), [...picked, { i, litres: enough, topUp: true }]);
     }
   };
 
@@ -150,7 +160,7 @@ export function bestPlan(
   if (!found) return { kind: "no-station", atKm: stuckAtKm(input, pool) };
 
   let shift = 0;
-  const stops = found.picked.map(({ i, litres }): Stop => {
+  const stops = found.picked.map(({ i, litres, topUp }): Stop => {
     const station = pool[i];
     const eta = etaFor(input, station.routeKm, shift);
     const closesAt = station.opening(eta).closesAt;
@@ -163,6 +173,7 @@ export function bestPlan(
       cost,
       eta,
       mayRise: noonBetween(input.priceLookup, eta),
+      topUp,
       mightBeClosed: closesAt !== null && closesAt.getTime() - eta.getTime() <= settings.closingWarningMin * 60_000,
     };
   });
@@ -229,21 +240,23 @@ function summarise(stops: Baseline["stops"]): Baseline {
 }
 
 /**
- * One plan per detour limit. To arrive with a full tank, the last stop has to be close to the
- * destination. Where no plan manages that, the area doubles until one does: a stop further out
- * beats none.
+ * One plan per detour limit, and one with a top-up stop per detour limit. To arrive with a full
+ * tank, the last stop has to be close to the destination. Where no plan manages that, the area
+ * doubles until one does: a stop further out beats none.
  */
-function plansPerLimit(input: PlanInput, usual: number): (Plan | PlanFailure)[] {
-  const all = (withinKm: number) => input.settings.detourLimitsMin.map((limit) => bestPlan(input, limit, usual, withinKm));
-  if (!input.arriveFull) return all(Infinity);
-  let withinKm = input.settings.fullTankWithinKm;
-  let results = all(withinKm);
-  while (withinKm < input.routeKm && !results.some((r) => "stops" in r)) results = all((withinKm *= 2));
-  return results;
+function plansPerLimit(input: PlanInput, usual: number): { fillUps: (Plan | PlanFailure)[]; topUps: (Plan | PlanFailure)[] } {
+  const all = (withinKm: number, topUp = false) => input.settings.detourLimitsMin.map((limit) => bestPlan(input, limit, usual, withinKm, topUp));
+  let withinKm = input.arriveFull ? input.settings.fullTankWithinKm : Infinity;
+  let fillUps = all(withinKm);
+  while (withinKm < input.routeKm && !fillUps.some((r) => "stops" in r)) fillUps = all((withinKm *= 2));
+  return { fillUps, topUps: all(withinKm, true) };
 }
 
+/** What a plan saves, for ranking. Without a baseline to compare with: against the usual price. */
+export const planValue = (p: Plan) => p.saved ?? p.score;
+
 /**
- * Builds the 2–3 plans: one per detour limit, deduplicated, and drops any plan that needs
+ * Builds the plans to show: one per detour limit, deduplicated, and drops any plan that needs
  * more stops than another without earning extraStopEur for each, and any plan that
  * saves less than the minimum gap more than a plan with fewer added minutes. The baseline
  * counts as a plan with no added minutes, so a plan must save at least the gap against it.
@@ -251,48 +264,47 @@ function plansPerLimit(input: PlanInput, usual: number): (Plan | PlanFailure)[] 
  * A driver who wants to arrive with a full tank gets the stop even if it saves nothing.
  * A baseline that stops in Germany never drops a plan: "just refuel as usual" would send the
  * driver to a German station, which is what the plan is there to avoid.
+ *
+ * The best plan with a top-up stop is added last if it passes the same rules. It never replaces a
+ * plan that fills up at every stop: there is always at least one of those next to it.
  */
 export function buildPlans(input: PlanInput, base: Baseline | null): { plans: Plan[]; failure?: PlanFailure; noSaving?: boolean } {
   const { minPlanGapEur, extraStopEur } = input.settings;
   const usual = usualPrice(input, base);
-  const results = plansPerLimit(input, usual);
-  const worthItsStops = (p: Plan) =>
-    !results.some(
-      (k) =>
-        "stops" in k && k.stops.length > 0 && k.stops.length < p.stops.length &&
-        scoreOn(k.litres, p, usual) < k.score + extraStopEur * (p.stops.length - k.stops.length) - EPS,
-    );
-  const plans: Plan[] = [];
-  let failure: PlanFailure | undefined;
-  let droppedByBaseline = false;
+  const found = plansPerLimit(input, usual);
+  const usable = (results: (Plan | PlanFailure)[]) => results.filter((r): r is Plan => "stops" in r && r.stops.length > 0);
+  const allFillUps = usable(found.fillUps);
   const germanBase = base?.stops.some((s) => s.station.german) ?? false;
 
-  for (const r of results) {
-    if ("kind" in r) {
-      failure ??= r;
-      continue;
-    }
-    if (r.stops.length === 0 || !worthItsStops(r)) continue;
-    const key = r.stops.map((s) => `${s.station.id}:${s.litres}`).join("|");
-    if (plans.some((p) => p.stops.map((s) => `${s.station.id}:${s.litres}`).join("|") === key)) continue;
-    r.saved = base ? round(r.litres * base.price - r.cost, 2) : null;
-    if (r.saved !== null && !germanBase && !input.arriveFull && r.saved < minPlanGapEur) {
-      droppedByBaseline = true;
-      continue;
-    }
-    plans.push(r);
-  }
-
-  plans.sort((a, b) => a.minutesAdded - b.minutesAdded || (b.saved ?? 0) - (a.saved ?? 0));
-  const kept: Plan[] = [];
-  for (const p of plans) {
-    const beaten = kept.some(
-      (k) => k.minutesAdded <= p.minutesAdded && (p.saved ?? 0) < (k.saved ?? 0) + minPlanGapEur,
+  const worthItsStops = (p: Plan) =>
+    !allFillUps.some(
+      (k) => k.stops.length < p.stops.length && scoreOn(k.litres, p, usual) < k.score + extraStopEur * (p.stops.length - k.stops.length) - EPS,
     );
-    if (!beaten) kept.push(p);
+  const candidates = (plans: Plan[]) => {
+    const byStops = new Map<string, Plan>();
+    for (const p of plans) {
+      const key = p.stops.map((s) => `${s.station.id}:${s.litres}`).join("|");
+      if (!byStops.has(key) && worthItsStops(p)) byStops.set(key, { ...p, saved: base ? round(p.litres * base.price - p.cost, 2) : null });
+    }
+    return [...byStops.values()];
+  };
+  const beatsBaseline = (p: Plan) => p.saved === null || germanBase || input.arriveFull || p.saved >= minPlanGapEur;
+  const beatenBy = (p: Plan, others: Plan[]) =>
+    others.some((k) => k.minutesAdded <= p.minutesAdded && planValue(p) < planValue(k) + minPlanGapEur);
+  const byValue = (a: Plan, b: Plan) => planValue(b) - planValue(a);
+
+  const fillUps = candidates(allFillUps).sort((a, b) => a.minutesAdded - b.minutesAdded || byValue(a, b));
+  const kept: Plan[] = [];
+  for (const p of fillUps) if (beatsBaseline(p) && !beatenBy(p, kept)) kept.push(p);
+
+  const topUp = candidates(usable(found.topUps)).filter((p) => beatsBaseline(p) && !beatenBy(p, fillUps)).sort(byValue)[0];
+  if (topUp) {
+    // Filling up may save nothing against the baseline here, but the top-up is never the only choice.
+    if (!kept.length) kept.push([...fillUps].sort(byValue)[0]);
+    kept.push(topUp);
   }
   if (kept.length) return { plans: kept };
-  return droppedByBaseline ? { plans: [], noSaving: true } : { plans: [], failure };
+  return fillUps.length ? { plans: [], noSaving: true } : { plans: [], failure: found.fillUps.find((r): r is PlanFailure => "kind" in r) };
 }
 
 /**

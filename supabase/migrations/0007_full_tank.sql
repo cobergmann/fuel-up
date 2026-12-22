@@ -1,4 +1,4 @@
--- Fuel Up: every stop fills the tank, so there is no smallest stop any more.
+-- Fuel Up: stops fill the tank or top up just enough, so there is no smallest stop any more.
 -- Run once per Supabase project, after 0006: SQL Editor → New query → paste → Run.
 --
 -- user_settings only held each user's smallest stop, so the table goes too.
