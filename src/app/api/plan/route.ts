@@ -51,7 +51,7 @@ export async function POST(request: Request) {
 
   const { data: row } = await supabase
     .from("cars")
-    .select("*")
+    .select("id, model_id, fuel, own_consumption, last_used_at, created_at")
     .eq("id", body.carId ?? "")
     .maybeSingle();
   const car = row ? toCar(row as CarRow) : null;
@@ -97,8 +97,7 @@ export async function POST(request: Request) {
             departure: departure.toISOString(),
             rangeKm,
             arriveFull: body.arriveFull === true,
-            // Own cars are named by the driver: keep that text out of the logs.
-            car: { model: car.model_id ?? "custom", fuel: car.fuel, tankL: car.tankL, consumption: car.consumption },
+            car: { model: car.modelName, fuel: car.fuel, tankL: car.tankL, consumption: car.consumption },
           }),
           e,
         );

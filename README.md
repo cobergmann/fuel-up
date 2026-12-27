@@ -16,7 +16,7 @@ npm test
 ## Layout
 
 - `src/lib/settings.ts`: loads the planning values from the database (`planner_settings`); technical limits have `FUEL_*` env vars
-- `src/lib/vehicles.ts`: supported car models (tank, typical consumption). Drivers can add any other petrol or diesel car with their own figures (`custom_*` in the `cars` table)
+- `src/lib/vehicles.ts`: supported car models (tank, typical consumption)
 - `src/lib/planner/`: plan calculation (best stop combination, baseline, plan selection, 12:00 price rule), pure and unit-tested
 - `src/lib/stations/`: E-Control prices, opening hours, station matching and the master list
 - `supabase/migrations/`: run in order in the Supabase SQL Editor
