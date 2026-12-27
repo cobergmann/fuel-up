@@ -46,3 +46,17 @@ export function ErrorText({ children }: { children?: ReactNode }) {
     </p>
   );
 }
+
+/** For Client Components. A null value means nothing is picked yet. */
+export function Toggle<T extends string>({ value, options, onChange, label }: { value: T | null; options: [T, string][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="group" aria-label={label} className="flex gap-2">
+      {options.map(([v, text]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}
+          className={`h-11 flex-1 rounded border-[1.5px] border-ink text-[15px] font-semibold ${value === v ? "bg-ink text-paper" : "bg-transparent text-ink"}`}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}

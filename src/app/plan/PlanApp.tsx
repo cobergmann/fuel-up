@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { ArrowRight, ErrorText, Logo } from "@/components/ui";
+import { ArrowRight, ErrorText, Logo, Toggle } from "@/components/ui";
 import type { Suggestion } from "@/lib/google/types";
 import type { PlanEvent, PlanResult } from "@/lib/planner/run";
 import { AddressSearch } from "./AddressSearch";
@@ -14,19 +14,6 @@ export type CarOption = { id: string; name: string; fuel: string };
 type Props = { cars: CarOption[]; live: boolean };
 
 type View = { kind: "form" } | { kind: "search"; field: "from" | "to" } | { kind: "calculating" } | { kind: "result"; result: PlanResult };
-
-function Toggle<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
-  return (
-    <div role="group" aria-label={label} className="flex gap-2">
-      {options.map(([v, text]) => (
-        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}
-          className={`h-11 flex-1 rounded border-[1.5px] border-ink text-[15px] font-semibold ${value === v ? "bg-ink text-paper" : "bg-transparent text-ink"}`}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function toLocalInput(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");

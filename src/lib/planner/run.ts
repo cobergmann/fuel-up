@@ -2,25 +2,16 @@ import "server-only";
 import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../geo";
 import type { Detour, Endpoint, RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
-import { EControlDataError, EControlError, mapLimited, stationsNear, type EControlStation, type RecordProblem } from "../stations/econtrol";
+import type { EControlStation } from "../stations/econtrol";
 import { averagePrices } from "../stations/bulletin";
 import { boxAround, linkEControl, type Linked, type MasterStation } from "../stations/link";
-import { openingFromHours, type HoursEntry } from "../stations/opening";
+import { openingFromHours } from "../stations/opening";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
+import { collectStations, MAX_OFF_ROUTE_KM, NO_ADDRESS, NO_NAME, ON_ROUTE_STOP_MIN, onRouteTest, openingOf, speedAlong } from "./nearby";
 import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, needsFuel, noStopNeeded, planValue, round, runsDryInGermany } from "./plan";
 import type { BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
-/** Stations further than this from the route line are never worth a 5-minute detour. */
-const MAX_OFF_ROUTE_KM = 3;
-/** Live routes: a station this close on the driving side is on the route. */
-const BESIDE_ROAD_KM = 0.1;
-/** A motorway service area's pumps can sit this far from the carriageway. */
-const SERVICE_AREA_KM = 0.5;
-/** Extra driving minutes for a station on the route (in and out, no detour). */
-const ON_ROUTE_STOP_MIN = 0.5;
-/** Average speed from which a road counts as fast (motorway, expressway). */
-const FAST_ROAD_KMH = 90;
 /** Off-route stations measured per stretch of route: the cheapest ones. */
 const WINDOW_KM = 10;
 const MEASURE_PER_WINDOW = 2;
@@ -34,7 +25,6 @@ const MEASURE_WHEN_STUCK = 8;
 const GERMAN_STATION_EVERY_KM = 10;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
 const NEARBY_PRICED = 5;
-const ALL_DAY: HoursEntry[] = ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map((day) => ({ day, from: "00:00", to: "24:00" }));
 
 export type TripRequest = {
   fromPlaceId: string;
@@ -117,16 +107,11 @@ export type PlanResult =
   | { kind: "connection-lost" }
   | { kind: "timeout" };
 
-/** Shown when the source leaves the field out. */
-const NO_NAME = "Unnamed station";
-const NO_ADDRESS = "Address not available";
-
-type Found = EControlStation & { nearbyPrices: number[] };
-
-export function mapsUrl(origin: Endpoint, destination: Endpoint, stops: { lat: number; lng: number }[]): string {
+/** Without an origin, Google Maps starts from where the phone is. */
+export function mapsUrl(origin: Endpoint | null, destination: Endpoint, stops: { lat: number; lng: number }[]): string {
   const ll = (p: { lat: number; lng: number }) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
-  const params = new URLSearchParams({ api: "1", origin: ll(origin), destination: ll(destination), travelmode: "driving" });
-  if (!origin.placeId.startsWith("mock:")) params.set("origin_place_id", origin.placeId);
+  const params = new URLSearchParams({ api: "1", ...(origin ? { origin: ll(origin) } : {}), destination: ll(destination), travelmode: "driving" });
+  if (origin && !origin.placeId.startsWith("mock:")) params.set("origin_place_id", origin.placeId);
   if (!destination.placeId.startsWith("mock:")) params.set("destination_place_id", destination.placeId);
   if (stops.length) params.set("waypoints", stops.map(ll).join("|"));
   return `https://www.google.com/maps/dir/?${params.toString()}`;
@@ -222,47 +207,10 @@ export async function runPlan(
   emit({ type: "prices", done: 0, total: queryPoints.length });
 
   const noPrices: PlanResult = { kind: "no-prices", trip, tankLasts: req.rangeKm - route.distanceKm >= settings.safetyReserveKm };
-  const found = new Map<number, Found>();
-  const problems = new Map<string, RecordProblem>();
-  try {
-    await mapLimited(
-      queryPoints,
-      settings.parallelEControlRequests,
-      async (p) => {
-        const { stations: list, problems: bad } = await stationsNear(p.lat, p.lng, req.car.fuel, deadline);
-        for (const b of bad) problems.set(b.raw, b);
-        const prices = list.map((s) => s.price).filter((x): x is number => x !== null);
-        for (const s of list) {
-          const prev = found.get(s.id);
-          if (prev) prev.nearbyPrices.push(...prices);
-          else found.set(s.id, { ...s, nearbyPrices: [...prices] });
-        }
-      },
-      (done) => emit({ type: "prices", done, total: queryPoints.length }),
-    );
-  } catch (e) {
-    if (e instanceof EControlError) {
-      console.error("econtrol-down", e);
-      return { kind: "source-down", source: "prices" };
-    }
-    if (e instanceof EControlDataError) {
-      console.error("econtrol-unusable", e);
-      return noPrices;
-    }
-    if (deadline.aborted) {
-      console.error("plan-timeout: E-Control prices not complete", JSON.stringify({ limitSec: settings.calcTimeLimitSec, queries: queryPoints.length }));
-      return { kind: "timeout" };
-    }
-    throw e;
-  }
-  // Vercel → Logs, search "econtrol-": every incomplete record, with what E-Control sent.
-  if (problems.size) console.warn("econtrol-incomplete", JSON.stringify([...problems.values()]));
-  const skipped = [...problems.values()].filter((p) => p.skipped).length;
-  // Without this, a trip would end in "no station", although the stations are there.
-  if ((found.size || skipped) && ![...found.values()].some((f) => f.price !== null)) {
-    console.error("econtrol-no-prices", JSON.stringify({ fuel: req.car.fuel, stations: found.size, skipped, queries: queryPoints.length, routeKm: round(route.distanceKm, 1) }));
-    return noPrices;
-  }
+  const found = await collectStations(queryPoints, req.car.fuel, settings, deadline, route.distanceKm, (done) => emit({ type: "prices", done, total: queryPoints.length }));
+  if (found === "source-down") return { kind: "source-down", source: "prices" };
+  if (found === "no-prices") return noPrices;
+  if (found === "timeout") return { kind: "timeout" };
 
   // Link the E-Control stations to the master list: motorway flag, OpenStreetMap opening hours,
   // and the stations along the route that E-Control never returns (used for the baseline only).
@@ -285,26 +233,13 @@ export async function runPlan(
   };
   type Near = { s: EControlStation | MasterStation; offKm: number; side: "left" | "right"; routeKm: number };
 
-  // "On the route": a live route follows the real road, so a station right beside it on the
-  // driving side (right-hand traffic) is a stop of well under a minute; no detour to measure.
   // Measured point-to-point detours put even motorway service stations at 2–5 minutes, which
-  // left the baseline without any station on the route. The mock route is a straight line,
-  // so it keeps measuring every station.
+  // left the baseline without any station on the route (see onRouteTest).
   const live = routing.kind === "google";
   const motorwayOf = (x: Near) => ("motorway" in x.s ? x.s.motorway : (linked.get(x.s.id)?.motorway ?? false));
-  // Average speed around a point of the route. On a fast road (motorway, expressway) only a
-  // station in a service area can be reached without leaving it; a town station 70 m from the
-  // motorway is not on the route.
-  const kmhAt = (km: number) => {
-    const a = Math.max(0, km - 1);
-    const b = Math.min(route.distanceKm, km + 1);
-    const sec = route.secondsAtKm(b) - route.secondsAtKm(a);
-    return sec > 0 ? ((b - a) / sec) * 3600 : 0;
-  };
-  const onRoute = (x: Near) =>
-    live &&
-    x.side === "right" &&
-    (motorwayOf(x) ? x.offKm <= SERVICE_AREA_KM : x.offKm <= BESIDE_ROAD_KM && kmhAt(x.routeKm) < FAST_ROAD_KMH);
+  const kmhAt = speedAlong(route);
+  const isOnRoute = onRouteTest(route, live);
+  const onRoute = (x: Near) => isOnRoute(x, motorwayOf(x));
 
   const near = [...found.values()]
     .map(project)
@@ -313,8 +248,7 @@ export async function runPlan(
   // OpenStreetMap-only stations matter only if they are on the route, for the baseline.
   const osmNear = osmOnly.map(project).filter((x) => x.routeKm < route.distanceKm && (live ? onRoute(x) : x.offKm <= routing.onRouteSlackKm));
 
-  const openingOf = (s: EControlStation) =>
-    openingFromHours(s.hours.length ? s.hours : linked.get(s.id)?.osmOpeningHours === "24/7" ? ALL_DAY : []);
+  const hoursOf = (s: EControlStation) => openingOf(s, linked.get(s.id)?.osmOpeningHours);
 
   // Baseline (PRD, "Baseline") from the stations on the route, with shown price or the estimate.
   const estimate = (motorway: boolean, prices: number[]) =>
@@ -371,8 +305,8 @@ export async function runPlan(
   const cheapestFirst = (a: (typeof near)[number], b: (typeof near)[number]) => a.s.price! - b.s.price! || a.offKm - b.offKm;
   /** Null when no source has opening hours. */
   const openOnArrival = (x: Near) => {
-    if (!("hours" in x.s) || (!x.s.hours.length && linked.get(x.s.id)?.osmOpeningHours !== "24/7")) return null;
-    return openingOf(x.s)(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open;
+    const opening = "hours" in x.s ? hoursOf(x.s) : null;
+    return opening && opening(new Date(req.departure.getTime() + route.secondsAtKm(x.routeKm) * 1000)).open;
   };
   const pricedAndOpen = (x: (typeof near)[number]) => x.s.price !== null && openOnArrival(x) === true;
   const lastStopStations = (list: (typeof near)[number][]) => {
@@ -431,7 +365,7 @@ export async function runPlan(
         detourKm: detours.get(String(x.s.id))!.km,
         price: x.s.price,
         motorway: link?.motorway ?? false,
-        opening: openingOf(x.s),
+        opening: hoursOf(x.s) ?? openingFromHours([]),
       };
     });
   input.candidates = candidatesNow();

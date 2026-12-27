@@ -34,6 +34,14 @@ Drivers can tick "Arrive with a full tank". The last stop is then the cheapest o
 
 The results page explains these limits. Change the values in the `planner_settings` table; the next plan uses them.
 
+## Quick finder
+
+Visitors without an account get a one-screen search on the start page (`src/app/quick/`, `src/lib/planner/quick.ts`): location or start address, destination, range left, and petrol or diesel. It names one station. Signed-in users get the trip planner instead.
+
+It picks the lowest price after a mark-up for each minute of detour (`quick_detour_ct_per_min`, 0.5 cents per litre: our own judgement), and follows the planner's reserve and detour limits. It doesn't know the tank size or consumption, so it shows no savings in euros and plans one stop only.
+
+The search is open to anyone and costs Google calls, so its use is limited per day, in total and per IP address (`quick_*` in `planner_settings`). Uses are counted under a keyed hash of the IP address, removed on the first use of the next day. Locations and trips are not stored. In live mode it needs `SUPABASE_SECRET_KEY` and migration 0008; without either, it refuses to search and asks visitors to sign in.
+
 ## Germany
 
 Trips may start, end or pass through Germany, but stops are only ever in Austria: we have no German prices, and Austria's average was lower in about 99% of weeks since 2005 (EU Weekly Oil Bulletin). The planner treats Germany as a stretch without stations. A trip is refused only if it can’t reach the next Austrian station there, or would arrive with less than the safety reserve. If waiting for the fuel warning would mean stopping in Germany, the saving is measured against Germany's average price (`src/lib/stations/bulletin.ts`). Routes through any other country are refused.
@@ -44,6 +52,6 @@ Stops are only ever recommended from E-Control's live answer at planning time, s
 
 The import runs from the **Import OpenStreetMap stations** GitHub Action. It downloads Geofabrik's Austria extract and filters it with osmium. `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are secrets of the GitHub environments `dev` and `prod`. Run it by hand from the Actions tab and pick the environment. The monthly schedule always imports into `prod`, and runs only when the repository variable `OSM_IMPORT_SCHEDULE` is `on`.
 
-`SUPABASE_SECRET_KEY` in Vercel is optional. Without it, trips still read the master list but don't save new E-Control stations to it.
+Without `SUPABASE_SECRET_KEY` in Vercel, trips still read the master list but don't save new E-Control stations to it, and the quick finder is off.
 
 Map data © OpenStreetMap contributors (ODbL).

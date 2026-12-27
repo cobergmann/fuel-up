@@ -28,7 +28,7 @@ describe("settings from the database", () => {
   });
 
   it("starts with the values the migrations set", () => {
-    const sql = ["0005_settings", "0007_full_tank"].map((f) => readFileSync(`supabase/migrations/${f}.sql`, "utf8")).join("\n");
+    const sql = ["0005_settings", "0007_full_tank", "0008_quick_finder"].map((f) => readFileSync(`supabase/migrations/${f}.sql`, "utf8")).join("\n");
     for (const [column, value] of Object.entries(INITIAL_ROW)) {
       expect(sql).toMatch(new RegExp(`^  (?:add column if not exists )?${column} \\w+ not null default ${String(value).replace(".", "\\.")} check`, "m"));
     }
