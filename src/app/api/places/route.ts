@@ -1,4 +1,5 @@
 import { placesProvider } from "@/lib/google";
+import { refuseVisitor } from "@/lib/quota";
 import { supabaseServer } from "@/lib/supabase/server";
 
 /** Address suggestions for start and destination, limited to Austria and Germany. */
@@ -7,11 +8,12 @@ export async function GET(request: Request) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
-
   const url = new URL(request.url);
   const q = url.searchParams.get("q") ?? "";
   const session = url.searchParams.get("session") ?? "";
+  // The quick finder needs addresses too, so visitors without an account may look some up.
+  const refused = user ? null : await refuseVisitor(request, "lookup");
+  if (refused) return Response.json({ error: refused }, { status: 429 });
   try {
     const suggestions = await placesProvider().suggest(q, session);
     return Response.json({ suggestions, provider: placesProvider().kind });

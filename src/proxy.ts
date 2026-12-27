@@ -5,7 +5,7 @@ const PUBLIC_PATHS = ["/signup", "/signin"];
 
 /**
  * Refreshes the Supabase session cookie on every page request and sends signed-out
- * visitors to sign-up. Pages still check the user themselves; this is not the only guard.
+ * visitors to sign-up, except on the start page, where they get the quick finder. Pages still check the user themselves; this is not the only guard.
  */
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -31,7 +31,7 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 
-  if (!user && !isPublic) {
+  if (!user && !isPublic && path !== "/") {
     const to = request.nextUrl.clone();
     to.pathname = "/signup";
     to.search = "";

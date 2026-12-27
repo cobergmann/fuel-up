@@ -20,6 +20,8 @@ export type Settings = {
   closingWarningMin: number;
   departureNoticeMin: number;
   latestDepartureHours: number;
+  /** Quick finder: how much cheaper a station has to be per minute of detour, cents per litre. */
+  quickDetourCtPerMin: number;
   searchSpacingKm: number;
   calcTimeLimitSec: number;
   parallelEControlRequests: number;
@@ -29,7 +31,7 @@ export type Settings = {
 export type PlannerSettingsRow = Record<
   | "safety_reserve_km" | "low_fuel_warning_km" | "on_route_detour_min" | "detour_limit_2_min" | "detour_limit_3_min" | "max_stops"
   | "full_tank_within_km" | "extra_stop_eur" | "min_plan_gap_eur" | "motorway_surcharge" | "closing_warning_min" | "departure_notice_min"
-  | "latest_departure_hours",
+  | "latest_departure_hours" | "quick_detour_ct_per_min",
   number | string
 >;
 
@@ -48,6 +50,7 @@ export const INITIAL_ROW: PlannerSettingsRow = {
   closing_warning_min: 30,
   departure_notice_min: 30,
   latest_departure_hours: 24,
+  quick_detour_ct_per_min: 0.5,
 };
 
 function env(name: string, fallback: number): number {
@@ -70,6 +73,7 @@ export function toSettings(row: PlannerSettingsRow): Settings {
     closingWarningMin: Number(row.closing_warning_min),
     departureNoticeMin: Number(row.departure_notice_min),
     latestDepartureHours: Number(row.latest_departure_hours),
+    quickDetourCtPerMin: Number(row.quick_detour_ct_per_min),
     searchSpacingKm: env("SEARCH_SPACING_KM", 3),
     calcTimeLimitSec: env("CALC_TIME_LIMIT_SEC", 60),
     parallelEControlRequests: env("PARALLEL_ECONTROL_REQUESTS", 4),

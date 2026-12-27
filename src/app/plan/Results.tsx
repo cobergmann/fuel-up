@@ -17,7 +17,7 @@ const NO_STATION: Record<NoStationReason, { title: string; why: (r: RulesView) =
 
 const WORDS = ["No", "One", "Two", "Three", "Four"];
 
-function Warn({ children }: { children: ReactNode }) {
+export function Warn({ children }: { children: ReactNode }) {
   return (
     <div className="mx-4 mt-3 flex items-center gap-2 rounded bg-warn px-2.5 py-2 text-[13px] font-semibold">
       <svg className="flex-none" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M12 3l10 18H2zM12 10v5M12 18v.5" /></svg>
@@ -26,7 +26,7 @@ function Warn({ children }: { children: ReactNode }) {
   );
 }
 
-function MapsButton({ href, primary }: { href: string; primary: boolean }) {
+export function MapsButton({ href, primary }: { href: string; primary: boolean }) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer"
       className={`mx-4 mt-3 mb-4 flex h-11 items-center justify-between rounded border-[1.5px] px-3.5 text-[15px] font-semibold ${
@@ -103,7 +103,7 @@ function HowWeChose({ rules: r }: { rules: RulesView }) {
   );
 }
 
-function Outcome({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+export function Outcome({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <section className="mx-5 mt-6 flex flex-col gap-3 rounded-md border border-line-strong bg-white p-4">
       <div className="flex flex-col gap-1">

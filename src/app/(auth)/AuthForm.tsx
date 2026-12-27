@@ -40,6 +40,8 @@ export function AuthForm({ action, mode }: Props) {
           <Link href={signup ? "/signin" : "/signup"} className="font-semibold text-ink">
             {signup ? "Sign in" : "Create an account"}
           </Link>
+          {" · "}
+          <Link href="/" className="font-semibold text-ink">Continue without an account</Link>
         </p>
       </div>
     </form>

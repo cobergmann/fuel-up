@@ -32,6 +32,7 @@ const DETOUR_KMH = 45;
 const ON_ROUTE_KM = 1;
 
 function place(ref: PlaceRef): MockPlace {
+  if (ref.position) return { placeId: "mock:position", primary: ref.label ?? "Start", secondary: "", ...ref.position };
   const p = MOCK_PLACES.find((x) => x.placeId === ref.placeId);
   if (!p) throw new Error(`Unknown mock place: ${ref.placeId}`);
   return p;

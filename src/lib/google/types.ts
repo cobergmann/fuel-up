@@ -5,7 +5,7 @@ import type { LatLng } from "../geo";
  * A place picked from address suggestions. Google's terms allow storing only the place ID;
  * the label is the suggestion text the user picked, used for display during this trip only.
  */
-export type PlaceRef = { placeId: string; label?: string };
+export type PlaceRef = { placeId: string; label?: string; /** The phone's location. Used instead of the place ID. */ position?: LatLng };
 
 export type Suggestion = { placeId: string; primary: string; secondary: string };
 

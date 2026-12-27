@@ -48,6 +48,8 @@ async function post<T>(url: string, body: unknown, fieldMask?: string): Promise<
 const seconds = (d: string | undefined) => (d ? parseFloat(d) : 0); // "123s"
 const latLng = (p: LatLng) => ({ latLng: { latitude: p.lat, longitude: p.lng } });
 
+const waypoint = (p: PlaceRef) => (p.position ? { location: latLng(p.position) } : { placeId: p.placeId });
+
 function headingAt(points: LatLng[], cum: number[], km: number): number {
   const a = pointAtKm(points, Math.max(0, km - 0.1), cum);
   const b = pointAtKm(points, Math.min(cum[cum.length - 1], km + 0.1), cum);
@@ -102,8 +104,8 @@ export class GoogleRouting implements RoutingProvider {
     const data = await post<RoutesResponse>(
       ROUTES_URL,
       {
-        origin: { placeId: origin.placeId },
-        destination: { placeId: destination.placeId },
+        origin: waypoint(origin),
+        destination: waypoint(destination),
         travelMode: "DRIVE",
         routingPreference: "TRAFFIC_AWARE",
         ...(future ? { departureTime: departure.toISOString() } : {}),

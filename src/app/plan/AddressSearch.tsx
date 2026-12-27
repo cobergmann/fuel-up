@@ -8,10 +8,11 @@ type Props = {
   live: boolean;
   onPick: (s: Suggestion) => void;
   onClose: () => void;
+  hint?: string;
 };
 
 /** Full-screen address search. Only a picked suggestion can be used, so every address is valid. */
-export function AddressSearch({ field, live, onPick, onClose }: Props) {
+export function AddressSearch({ field, live, onPick, onClose, hint = "Pick one from the list. Planning unlocks once start and destination are both set." }: Props) {
   const [q, setQ] = useState("");
   const [items, setItems] = useState<Suggestion[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function AddressSearch({ field, live, onPick, onClose }: Props) {
         ))}
       </ul>
       {error && <p role="alert" className="mx-5 mt-3 text-sm font-medium text-[#8a2a1b]">{error}</p>}
-      <p className="hint mx-5 mt-3">Pick one from the list. Planning unlocks once start and destination are both set.</p>
+      <p className="hint mx-5 mt-3">{hint}</p>
       {live ? (
         <p className="hint mx-5 mt-auto mb-5 text-right" translate="no">powered by Google</p>
       ) : (

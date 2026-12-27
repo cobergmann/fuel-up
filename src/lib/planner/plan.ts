@@ -273,7 +273,7 @@ type Rung = { limits: number[]; stationReserveKm: number };
  * reserve is for, so it goes first, a fifth at a time to keep as much as possible. Then the detour
  * limit, but not on the last of the reserve: on side roads there is more room for error.
  */
-function rungs({ detourLimitsMin: limits, safetyReserveKm }: PlanInput["settings"]): Rung[] {
+export function rungs({ detourLimitsMin: limits, safetyReserveKm }: PlanInput["settings"]): Rung[] {
   const withLimits = [1, 0.8, 0.6, 0.4, 0.2, 0].map((share) => ({ limits, stationReserveKm: share * safetyReserveKm }));
   const anyDetour = withLimits.slice(0, 4).map((r) => ({ ...r, limits: [Infinity] }));
   return [...withLimits.slice(0, 4), ...anyDetour, ...withLimits.slice(4)];
