@@ -47,6 +47,8 @@ export const inGermany = (p: LatLng, toleranceKm = TOLERANCE_KM) => inCountry(p,
 export type Span = { fromKm: number; toKm: number };
 
 export type RouteCountries = {
+  /** Stretches of the route outside Austria, in km along the route. */
+  abroad: Span[];
   /** Stretches of the route in Germany, in km along the route. */
   germany: Span[];
   /** True if any part of the route is in neither Austria nor Germany. */
@@ -57,19 +59,29 @@ export type RouteCountries = {
 export function routeCountries(points: LatLng[], distanceKm: number): RouteCountries {
   const cum = cumulativeKm(points);
   const scale = distanceKm / (cum[cum.length - 1] || 1);
-  const germany: Span[] = [];
-  let open = false;
+  /** Collects the stretches of consecutive points for which it is told `inside`. */
+  const collector = () => {
+    const spans: Span[] = [];
+    let open = false;
+    return {
+      spans,
+      add(inside: boolean, km: number) {
+        if (inside && open) spans[spans.length - 1].toKm = km;
+        else if (inside) spans.push({ fromKm: km, toKm: km });
+        open = inside;
+      },
+    };
+  };
+  const abroad = collector();
+  const germany = collector();
   let elsewhere = false;
   points.forEach((p, i) => {
-    const abroad = !inAustria(p);
-    if (abroad && inGermany(p)) {
-      if (open) germany[germany.length - 1].toKm = cum[i] * scale;
-      else germany.push({ fromKm: cum[i] * scale, toKm: cum[i] * scale });
-      open = true;
-    } else {
-      if (abroad) elsewhere = true;
-      open = false;
-    }
+    const km = cum[i] * scale;
+    const outside = !inAustria(p);
+    const german = outside && inGermany(p);
+    abroad.add(outside, km);
+    germany.add(german, km);
+    if (outside && !german) elsewhere = true;
   });
-  return { germany, elsewhere };
+  return { abroad: abroad.spans, germany: germany.spans, elsewhere };
 }

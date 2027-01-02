@@ -1,4 +1,3 @@
-import { inAustria, inGermany } from "@/lib/countries";
 import { routingProvider, type PlaceRef } from "@/lib/google";
 import { findStation, type QuickResult } from "@/lib/planner/quick";
 import { refuseVisitor } from "@/lib/quota";
@@ -23,9 +22,8 @@ export async function POST(request: Request) {
   let from: PlaceRef;
   const { lat, lng } = body.from ?? {};
   if (typeof lat === "number" && typeof lng === "number") {
-    const position = { lat, lng };
-    if (!inAustria(position) && !inGermany(position)) return bad("You seem to be outside Austria and Germany. Pick a start address there instead.");
-    from = { placeId: "", label: "Your location", position };
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return bad("Your location doesn’t look right. Pick a start address instead.");
+    from = { placeId: "", label: "Your location", position: { lat, lng } };
   } else {
     const fromId = text(body.from?.placeId, 500);
     if (!fromId) return bad("Pick a start from the suggestions, or use your location.");

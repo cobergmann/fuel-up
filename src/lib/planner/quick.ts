@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cumulativeKm, pointAtKm, projectOntoPolyline } from "../geo";
-import type { Detour, PlaceRef, RoutingProvider } from "../google/types";
+import { NoRouteError, type Detour, type PlaceRef, type RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import { boxAround, linkEControl, type Linked } from "../stations/link";
 import type { FuelType } from "../vehicles";
@@ -42,13 +42,16 @@ export type QuickResult =
       cheaper: { name: string; price: number; detourMin: number } | null;
       /** Range left at the destination without a stop, km, if the tank lasts with the reserve intact. */
       arriveRangeKm: number | null;
-      germanyKm: number;
+      /** Km of the trip outside Austria, where we know no prices. */
+      abroadKm: number;
       reserveKm: number;
       maxDetourMin: number;
       pricesCheckedAt: string;
     }
-  | { kind: "no-station"; reason: "none" | "closed" | "detour"; germanyKm: number; arriveRangeKm: number | null }
-  | { kind: "outside-area" }
+  | { kind: "no-station"; reason: "none" | "closed" | "detour"; abroadKm: number; arriveRangeKm: number | null }
+  /** The car can't get to Austria. atKm: where the route enters it, null if it never does. */
+  | { kind: "austria-out-of-reach"; atKm: number | null; arriveRangeKm: number | null }
+  | { kind: "no-route" }
   | { kind: "source-down"; source: "prices" | "route" }
   | { kind: "no-prices" }
   | { kind: "timeout" }
@@ -66,24 +69,30 @@ export async function findStation(req: QuickRequest, routing: RoutingProvider, s
   try {
     route = await routing.computeRoute(req.from, req.to, departure);
   } catch (e) {
+    if (e instanceof NoRouteError) return { kind: "no-route" };
     console.error("route failed", e);
     return { kind: "source-down", source: "route" };
   }
-  const { germany, elsewhere } = route.countries;
-  if (elsewhere) return { kind: "outside-area" };
-  const germanyKm = round(germany.reduce((a, g) => a + g.toKm - g.fromKm, 0), 0);
+  const { abroad } = route.countries;
+  const abroadKm = round(abroad.reduce((a, g) => a + g.toKm - g.fromKm, 0), 0);
   const leftAtEnd = req.rangeKm - route.distanceKm;
   const arriveRangeKm = leftAtEnd >= settings.safetyReserveKm ? round(leftAtEnd, 0) : null;
+
+  // We only know stations in Austria, so the range has to last until the route gets there.
+  const entryKm = abroad[0]?.fromKm === 0 ? abroad[0].toKm : 0;
+  const neverThere = abroad.length === 1 && entryKm >= route.distanceKm - 0.01;
+  if (neverThere || entryKm > req.rangeKm) return { kind: "austria-out-of-reach", atKm: neverThere ? null : round(entryKm, 0), arriveRangeKm };
 
   // Route km → position on the geometry (a mock route's line is shorter than its road distance).
   const cum = cumulativeKm(route.points);
   const scale = route.distanceKm / (cum[cum.length - 1] || 1);
 
-  // Prices along the part of the route in range. We have none for Germany.
+  // Prices along the part of the route in range. We have none outside Austria.
   const reachKm = Math.min(route.distanceKm, req.rangeKm);
   const kms: number[] = [];
-  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) if (!germany.some((g) => km > g.fromKm && km < g.toKm)) kms.push(km);
-  for (const km of germany.flatMap((g) => [g.fromKm, g.toKm])) if (km > 0 && km < route.distanceKm && km <= reachKm) kms.push(km);
+  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) if (!abroad.some((a) => km >= a.fromKm && km <= a.toKm)) kms.push(km);
+  // Both ends of each stretch abroad, for the last stations before it and the first after it.
+  for (const km of abroad.flatMap((a) => [a.fromKm, a.toKm])) if (km > 0 && km < route.distanceKm && km <= reachKm) kms.push(km);
   const found = await collectStations(kms.map((km) => pointAtKm(route.points, km / scale, cum)), req.fuel, settings, deadline, route.distanceKm);
   if (found === "source-down") return { kind: "source-down", source: "prices" };
   if (typeof found === "string") return { kind: found };
@@ -173,7 +182,7 @@ export async function findStation(req: QuickRequest, routing: RoutingProvider, s
       },
       cheaper: cheaper ? { name: cheaper.s.name ?? NO_NAME, price: cheaper.price, detourMin: detours.get(cheaper.id)!.min } : null,
       arriveRangeKm,
-      germanyKm,
+      abroadKm,
       reserveKm: settings.safetyReserveKm,
       maxDetourMin,
       pricesCheckedAt: departure.toISOString(),
@@ -181,5 +190,5 @@ export async function findStation(req: QuickRequest, routing: RoutingProvider, s
   }
   // Stations were there to measure, but Google answered for none of them.
   if (tried.size && !detours.size) return { kind: "source-down", source: "route" };
-  return { kind: "no-station", reason: open.length ? "detour" : inRange.length ? "closed" : "none", germanyKm, arriveRangeKm };
+  return { kind: "no-station", reason: open.length ? "detour" : inRange.length ? "closed" : "none", abroadKm, arriveRangeKm };
 }

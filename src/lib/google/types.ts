@@ -28,6 +28,9 @@ export type DetourQuery = { id: string; position: LatLng; routeKm: number };
 /** What a stop adds to the original route: driving minutes and km. */
 export type Detour = { min: number; km: number };
 
+/** There is no road between start and destination, e.g. across an ocean. */
+export class NoRouteError extends Error {}
+
 export interface RoutingProvider {
   readonly kind: "google" | "mock";
   /** How far off the route line a station on the route can lie, given the line's accuracy. */
@@ -39,5 +42,6 @@ export interface RoutingProvider {
 
 export interface PlacesProvider {
   readonly kind: "google" | "mock";
-  suggest(input: string, sessionToken: string): Promise<Suggestion[]>;
+  /** Places in Austria and Germany, or with `europe` also in the countries around them. */
+  suggest(input: string, sessionToken: string, europe?: boolean): Promise<Suggestion[]>;
 }

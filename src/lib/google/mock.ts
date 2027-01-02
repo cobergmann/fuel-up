@@ -4,7 +4,7 @@
  * places with a road factor; detours come from each station's distance off the line.
  * Numbers are plausible, not real: use them for UI and flow work, not to judge plan quality.
  */
-import { inGermany, routeCountries } from "../countries";
+import { inAustria, inGermany, routeCountries } from "../countries";
 import { cumulativeKm, haversineKm, interpolate, projectOntoPolyline, type LatLng } from "../geo";
 import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
 
@@ -24,6 +24,7 @@ export const MOCK_PLACES: MockPlace[] = [
   { placeId: "mock:bregenz", primary: "Bregenz Bahnhof", secondary: "Bahnhofstraße 25, 6900 Bregenz", lat: 47.5031, lng: 9.7368 },
   { placeId: "mock:muenchen-hbf", primary: "München Hauptbahnhof", secondary: "Bayerstraße 10A, 80335 München, Germany", lat: 48.1402, lng: 11.5583 },
   { placeId: "mock:hamburg-hbf", primary: "Hamburg Hauptbahnhof", secondary: "Hachmannplatz 16, 20099 Hamburg, Germany", lat: 53.5528, lng: 10.0067 },
+  { placeId: "mock:zuerich-hb", primary: "Zürich Hauptbahnhof", secondary: "Bahnhofplatz, 8001 Zürich, Switzerland", lat: 47.3779, lng: 8.5403 },
 ];
 
 const ROAD_FACTOR = 1.25;
@@ -58,8 +59,9 @@ export class MockRouting implements RoutingProvider {
   async computeRoute(origin: PlaceRef, destination: PlaceRef, _departure: Date): Promise<Route> {
     const a = place(origin);
     const b = place(destination);
-    const abroad = inGermany(a, 0) || inGermany(b, 0);
+    const abroad = !inAustria(a, 0) || !inAustria(b, 0);
     const via = !abroad && viaRosenheim(a, b);
+    const beyondGermany = [a, b].some((p) => !inAustria(p) && !inGermany(p));
     const line = (p: LatLng, q: LatLng) => {
       const n = Math.max(2, Math.ceil(haversineKm(p, q)));
       return Array.from({ length: n + 1 }, (_, i) => interpolate(p, q, i / n));
@@ -75,9 +77,9 @@ export class MockRouting implements RoutingProvider {
       distanceKm,
       durationSec,
       secondsAtKm: (km) => (Math.min(Math.max(km, 0), distanceKm) / AVG_KMH) * 3600,
-      // Straight lines cut across borders that real roads do not, so other countries are ignored,
-      // and Germany counts only where the real route goes there.
-      countries: { germany: abroad || via ? routeCountries(points, distanceKm).germany : [], elsewhere: false },
+      // Straight lines cut across borders that real roads do not, so countries count only where
+      // the real route goes there.
+      countries: abroad || via ? { ...routeCountries(points, distanceKm), elsewhere: beyondGermany } : { abroad: [], germany: [], elsewhere: false },
     };
   }
 
@@ -100,10 +102,12 @@ export class MockRouting implements RoutingProvider {
 export class MockPlaces implements PlacesProvider {
   readonly kind = "mock" as const;
 
-  async suggest(input: string): Promise<Suggestion[]> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async suggest(input: string, _sessionToken = "", europe = false): Promise<Suggestion[]> {
     const q = input.trim().toLowerCase();
     if (q.length < 2) return [];
-    return MOCK_PLACES.filter((p) => `${p.primary} ${p.secondary}`.toLowerCase().includes(q))
+    return MOCK_PLACES.filter((p) => europe || inAustria(p) || inGermany(p))
+      .filter((p) => `${p.primary} ${p.secondary}`.toLowerCase().includes(q))
       .slice(0, 5)
       .map(({ placeId, primary, secondary }) => ({ placeId, primary, secondary }));
   }

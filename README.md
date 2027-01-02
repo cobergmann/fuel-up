@@ -40,11 +40,13 @@ Visitors without an account get a one-screen search on the start page (`src/app/
 
 It picks the lowest price after a mark-up for each minute of detour (`quick_detour_ct_per_min`, 0.5 cents per litre: our own judgement), and follows the planner's reserve and detour limits. It doesn't know the tank size or consumption, so it shows no savings in euros and plans one stop only.
 
+Trips may start, end or pass through any country. Everything outside Austria is a stretch without stations, because we only have Austrian prices. The search gives up only if the route never enters Austria, the range left doesn't last until it does, or no station there works. The address search covers 15 countries (`EUROPE_REGIONS` in `src/lib/google/live.ts`).
+
 The search is open to anyone and costs Google calls, so its use is limited per day, in total and per IP address (`quick_*` in `planner_settings`). Uses are counted under a keyed hash of the IP address, removed on the first use of the next day. Locations and trips are not stored. In live mode it needs `SUPABASE_SECRET_KEY` and migration 0008; without either, it refuses to search and asks visitors to sign in.
 
 ## Germany
 
-Trips may start, end or pass through Germany, but stops are only ever in Austria: we have no German prices, and Austria's average was lower in about 99% of weeks since 2005 (EU Weekly Oil Bulletin). The planner treats Germany as a stretch without stations. A trip is refused only if it can’t reach the next Austrian station there, or would arrive with less than the safety reserve. If waiting for the fuel warning would mean stopping in Germany, the saving is measured against Germany's average price (`src/lib/stations/bulletin.ts`). Routes through any other country are refused.
+Trips may start, end or pass through Germany, but stops are only ever in Austria: we have no German prices, and Austria's average was lower in about 99% of weeks since 2005 (EU Weekly Oil Bulletin). The planner treats Germany as a stretch without stations. A trip is refused only if it can’t reach the next Austrian station there, or would arrive with less than the safety reserve. If waiting for the fuel warning would mean stopping in Germany, the saving is measured against Germany's average price (`src/lib/stations/bulletin.ts`). The trip planner refuses routes through any other country; the quick finder takes them.
 
 ## Station data
 

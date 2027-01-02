@@ -29,7 +29,7 @@ class FakeLive implements RoutingProvider {
   readonly onRouteSlackKm = 0.3;
   measured: string[] = [];
   /** Seconds per km: 60 = a 60 km/h road, 30 = a 120 km/h motorway. */
-  constructor(private secPerKm = 60, private countries: RouteCountries = { germany: [], elsewhere: false }) {}
+  constructor(private secPerKm = 60, private countries: RouteCountries = { abroad: [], germany: [], elsewhere: false }) {}
   async computeRoute(): Promise<Route> {
     const distanceKm = 74.4;
     return {
@@ -186,7 +186,7 @@ describe("runPlan through Germany", () => {
       return de === null ? new Response("", { status: 500 }) : new Response(`${today},AT,Austria,1.6,1.8\n${today},DE,Germany,${de},2.0\n`, { status: 200 });
     });
   const before = station(10, "BeforeBorder", 14.05, 0.05, 1.65); // km 3.7
-  const german = { germany: [{ fromKm: 10, toKm: 74.4 }], elsewhere: false };
+  const german = { abroad: [], germany: [{ fromKm: 10, toKm: 74.4 }], elsewhere: false };
   const run = async (routing: RoutingProvider, over: Partial<TripRequest>) => {
     vi.resetModules(); // the bulletin is cached per process
     const fresh = await import("./run");
@@ -223,20 +223,20 @@ describe("runPlan through Germany", () => {
   });
 
   it("refuses a trip that would run dry in Germany", async () => {
-    const all = { germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
+    const all = { abroad: [], germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
     stub([], 1.9);
     expect(await run(new FakeLive(60, all), { rangeKm: 90 })).toMatchObject({ kind: "dry-in-germany", atKm: 40, reserveKm: 50 });
   });
 
   it("allows a trip within Germany the tank already covers, whatever the arrival wish", async () => {
-    const all = { germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
+    const all = { abroad: [], germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
     stub([], 1.9);
     expect(await run(new FakeLive(60, all), { rangeKm: 200 })).toMatchObject({ kind: "no-stop" });
     expect(await run(new FakeLive(60, all), { rangeKm: 200, arriveFull: true })).toMatchObject({ kind: "no-stop", noFinalStation: true });
   });
 
   it("refuses routes through any other country", async () => {
-    expect(await run(new FakeLive(60, { germany: [], elsewhere: true }), {})).toMatchObject({ kind: "outside-area" });
+    expect(await run(new FakeLive(60, { abroad: [], germany: [], elsewhere: true }), {})).toMatchObject({ kind: "outside-area" });
   });
 });
 

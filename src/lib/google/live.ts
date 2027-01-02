@@ -3,7 +3,7 @@ import { decode } from "@googlemaps/polyline-codec";
 import { routeCountries } from "../countries";
 import { cumulativeKm, pointAtKm, type LatLng } from "../geo";
 import { mapLimited } from "../stations/econtrol";
-import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
+import { NoRouteError, type Detour, type DetourQuery, type PlaceRef, type PlacesProvider, type Route, type RoutingProvider, type Suggestion } from "./types";
 
 /**
  * Live Google providers (GOOGLE_MODE=live). Server-side only, with one key restricted to
@@ -18,6 +18,9 @@ import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvi
 const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
 const MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix";
 const AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete";
+const REGIONS = ["at", "de"];
+/** Where trips through Austria start or end. Google allows 15 at most. */
+const EUROPE_REGIONS = [...REGIONS, "ch", "li", "it", "si", "hu", "sk", "cz", "hr", "pl", "fr", "lu", "be", "nl"];
 const TIMEOUT_MS = 15_000;
 /** The detour is measured between route points this far before and after the station. */
 const DETOUR_WINDOW_KM = 2;
@@ -115,7 +118,7 @@ export class GoogleRouting implements RoutingProvider {
       "routes.distanceMeters,routes.duration,routes.staticDuration,routes.polyline.encodedPolyline,routes.legs.startLocation,routes.legs.endLocation,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration",
     );
     const r = data.routes?.[0];
-    if (!r) throw new Error("Google returned no route");
+    if (!r) throw new NoRouteError("Google returned no route");
 
     const points = decode(r.polyline.encodedPolyline, 5).map(([lat, lng]) => ({ lat, lng }));
     const distanceKm = r.distanceMeters / 1000;
@@ -217,12 +220,12 @@ type AutocompleteResponse = {
 export class GooglePlaces implements PlacesProvider {
   readonly kind = "google" as const;
 
-  async suggest(input: string, sessionToken: string): Promise<Suggestion[]> {
+  async suggest(input: string, sessionToken: string, europe = false): Promise<Suggestion[]> {
     const q = input.trim().slice(0, 200);
     if (q.length < 3) return [];
     const data = await post<AutocompleteResponse>(AUTOCOMPLETE_URL, {
       input: q,
-      includedRegionCodes: ["at", "de"],
+      includedRegionCodes: europe ? EUROPE_REGIONS : REGIONS,
       languageCode: "en",
       ...(/^[A-Za-z0-9_-]{1,36}$/.test(sessionToken) ? { sessionToken } : {}),
     });

@@ -77,7 +77,7 @@ export function QuickApp({ live }: { live: boolean }) {
 
   if (view.kind === "search") {
     return (
-      <AddressSearch field={view.field} live={live} onClose={back} hint="Pick one from the list."
+      <AddressSearch field={view.field} live={live} onClose={back} hint="Pick one from the list." europe
         onPick={(s) => {
           if (view.field === "from") setFrom(s);
           else setTo(s);
@@ -159,7 +159,7 @@ export function QuickApp({ live }: { live: boolean }) {
 
       <div className="mt-auto flex flex-col gap-2.5 px-5 pt-4 pb-5">
         <button type="button" onClick={find} disabled={!ready} className="btn-primary">Find my station <ArrowRight /></button>
-        <p className="hint text-center">Stations are in Austria. We don’t store your location or trip.</p>
+        <p className="hint text-center">Stations are in Austria. Trips can start or end abroad. We don’t store your location or trip.</p>
         <AccountHint />
       </div>
     </main>
@@ -215,7 +215,7 @@ function QuickResultView({ result, live }: { result: QuickResult; live: boolean 
             {s.mayRise && <Warn>Price may rise before you get there</Warn>}
             <MapsButton href={s.mapsUrl} primary />
           </article>
-          {result.germanyKm > 0 && <p className="hint mx-5 mt-3">About {result.germanyKm} km of this trip are in Germany. We only have Austrian prices.</p>}
+          {result.abroadKm > 0 && <p className="hint mx-5 mt-3">About {result.abroadKm} km of this trip are outside Austria. We only have Austrian prices, so we can’t tell if fuel is cheaper there.</p>}
           <p className="mx-5 mt-3 text-xs leading-[1.45] text-muted">
             Prices: E-Control, checked {clock(result.pricesCheckedAt)}. Driving times: {live ? <span translate="no">Google Maps</span> : "estimated (dev mode, not Google)"}.
           </p>
@@ -228,11 +228,19 @@ function QuickResultView({ result, live }: { result: QuickResult; live: boolean 
           {result.arriveRangeKm !== null
             ? `Your tank lasts without a stop: you’d arrive with about ${result.arriveRangeKm} km of range left.`
             : "If you can, refuel before you set off."}
-          {result.germanyKm > 0 && " Part of this trip is in Germany, and we only have Austrian prices."}
+          {result.abroadKm > 0 && " Part of this trip is outside Austria, and we only have Austrian prices."}
         </Outcome>
       );
-    case "outside-area":
-      return <Outcome title="Austria and Germany only, for now">The fastest route runs through another country, so we can’t search it yet.</Outcome>;
+    case "austria-out-of-reach": {
+      const lasts = result.arriveRangeKm !== null && ` Your tank lasts without a stop: you’d arrive with about ${result.arriveRangeKm} km of range left.`;
+      return result.atKm === null ? (
+        <Outcome title="This trip doesn’t go through Austria">We only have Austrian fuel prices, so we can’t suggest a station on this route.{lasts}</Outcome>
+      ) : (
+        <Outcome title="Your range doesn’t reach Austria">You’d get to Austria after about {result.atKm} km. We only have Austrian fuel prices, so refuel before then and search again with your new range.</Outcome>
+      );
+    }
+    case "no-route":
+      return <Outcome title="No route found">We found no way to drive from your start to your destination.</Outcome>;
     case "source-down":
       return <Outcome title={result.source === "prices" ? "Fuel prices aren’t coming through" : "Route planning is unavailable"}>Try again in a few minutes.</Outcome>;
     case "no-prices":

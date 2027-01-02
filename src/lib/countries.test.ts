@@ -35,7 +35,7 @@ describe("routeCountries", () => {
   const check = (points: LatLng[]) => routeCountries(points, 100);
 
   it("has nothing abroad on an Austrian route", () => {
-    expect(check([wien, linz, salzburg])).toEqual({ germany: [], elsewhere: false });
+    expect(check([wien, linz, salzburg])).toEqual({ abroad: [], germany: [], elsewhere: false });
   });
 
   it("finds the German stretch, in km along the route", () => {
@@ -50,6 +50,15 @@ describe("routeCountries", () => {
   it("covers a German start or destination up to the end of the route", () => {
     expect(check([salzburg, traunstein, muenchen]).germany[0].toKm).toBeCloseTo(100);
     expect(check([muenchen, traunstein, salzburg]).germany[0].fromKm).toBe(0);
+  });
+
+  it("finds every stretch outside Austria, whatever the country", () => {
+    const { abroad, germany } = check([{ lat: 47.3769, lng: 8.5417 }, { lat: 47.42, lng: 9.37 }, innsbruck, bozen]);
+    expect(germany).toEqual([]);
+    expect(abroad).toHaveLength(2);
+    expect(abroad[0].fromKm).toBe(0);
+    expect(abroad[0].toKm).toBeLessThan(abroad[1].fromKm);
+    expect(abroad[1].toKm).toBeCloseTo(100);
   });
 
   it("flags any other country", () => {
