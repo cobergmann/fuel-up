@@ -53,7 +53,7 @@ describe("GoogleRouting", () => {
     expect(r.origin).toMatchObject({ label: "Salzburg", lat: 47.81 });
     expect(r.destination.label).toBe("Destination");
     expect(r.secondsAtKm(150)).toBeCloseTo(6000); // traffic spread evenly
-    expect(r.countries).toEqual({ germany: [], elsewhere: false });
+    expect(r.countries).toEqual({ abroad: [], germany: [], elsewhere: false });
     expect(calls[0].body).not.toHaveProperty("departureTime"); // "now" is sent as no time
   });
 
@@ -107,5 +107,13 @@ describe("GooglePlaces", () => {
     const s = await new GooglePlaces().suggest("salz", "0b5c1e1e-1111-4a4a-9b9b-123456789abc");
     expect(s).toEqual([{ placeId: "p1", primary: "Salzburg Hbf", secondary: "Salzburg, Austria" }]);
     expect(calls[0].body).toMatchObject({ includedRegionCodes: ["at", "de"], sessionToken: "0b5c1e1e-1111-4a4a-9b9b-123456789abc" });
+  });
+
+  it("looks in the countries around them too when asked, within Google's limit of 15", async () => {
+    stubFetch(() => ({}));
+    await new GooglePlaces().suggest("zürich", "", true);
+    const regions = calls[0].body.includedRegionCodes as string[];
+    expect(regions).toEqual(expect.arrayContaining(["at", "de", "ch", "it"]));
+    expect(regions.length).toBeLessThanOrEqual(15);
   });
 });

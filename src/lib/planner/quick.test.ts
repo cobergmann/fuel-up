@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouteCountries } from "../countries";
-import type { DetourQuery, Route, RoutingProvider } from "../google/types";
+import { NoRouteError, type DetourQuery, type Route, type RoutingProvider } from "../google/types";
 import { DEFAULT_SETTINGS } from "../settings";
 import { findStation, type QuickRequest } from "./quick";
 
@@ -22,7 +22,7 @@ class FakeLive implements RoutingProvider {
   readonly kind = "google" as const;
   readonly onRouteSlackKm = 0.3;
   measured: string[] = [];
-  constructor(private minutes: Record<string, number> = {}, private countries: RouteCountries = { germany: [], elsewhere: false }) {}
+  constructor(private minutes: Record<string, number> = {}, private countries: RouteCountries = { abroad: [], germany: [], elsewhere: false }) {}
   async computeRoute(): Promise<Route> {
     return {
       origin: { placeId: "", label: "A", ...points[0] },
@@ -86,8 +86,30 @@ describe("the quick finder", () => {
     expect(await find([{ id: 1, km: 20, price: 1.5, hours: ["00:00", "00:00"] }])).toMatchObject({ kind: "no-station", reason: "closed" });
   });
 
-  it("refuses other countries, and reports missing prices", async () => {
-    expect(await find([], new FakeLive({}, { germany: [], elsewhere: true }))).toEqual({ kind: "outside-area" });
+  const through = (...abroad: RouteCountries["abroad"]) => new FakeLive({}, { abroad, germany: [], elsewhere: true });
+
+  it("finds a station in Austria when the trip starts or ends in another country", async () => {
+    const s = [{ id: 1, km: 50, price: 1.5 }];
+    expect(await find(s, through({ fromKm: 0, toKm: 40 }))).toMatchObject({ kind: "station", station: { name: "S1" }, abroadKm: 40 });
+    expect(await find(s, through({ fromKm: 55, toKm: DISTANCE }))).toMatchObject({ kind: "station", station: { name: "S1" }, abroadKm: 19 });
+  });
+
+  it("gives up when the range doesn't last until Austria, or the route never gets there", async () => {
+    const s = [{ id: 1, km: 50, price: 1.5 }];
+    const routing = through({ fromKm: 0, toKm: 40 });
+    expect(await find(s, routing, { rangeKm: 30 })).toEqual({ kind: "austria-out-of-reach", atKm: 40, arriveRangeKm: null });
+    expect(routing.measured).toEqual([]);
+    expect(await find(s, through({ fromKm: 0, toKm: DISTANCE }))).toEqual({ kind: "austria-out-of-reach", atKm: null, arriveRangeKm: 126 });
+    expect(await find([], through({ fromKm: 0, toKm: 40 }))).toMatchObject({ kind: "no-station", reason: "none", abroadKm: 40 });
+  });
+
+  it("tells a missing road from a route service that is down", async () => {
+    const routing = new FakeLive();
+    routing.computeRoute = async () => { throw new NoRouteError(); };
+    expect(await find([], routing)).toEqual({ kind: "no-route" });
+  });
+
+  it("reports missing prices", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await find([{ id: 1, km: 20, price: null }])).toEqual({ kind: "no-prices" });
   });
