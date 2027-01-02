@@ -18,9 +18,8 @@ import { NoRouteError, type Detour, type DetourQuery, type PlaceRef, type Places
 const ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes";
 const MATRIX_URL = "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix";
 const AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete";
-const REGIONS = ["at", "de"];
 /** Where trips through Austria start or end. Google allows 15 at most. */
-const EUROPE_REGIONS = [...REGIONS, "ch", "li", "it", "si", "hu", "sk", "cz", "hr", "pl", "fr", "lu", "be", "nl"];
+const REGIONS = ["at", "de", "ch", "li", "it", "si", "hu", "sk", "cz", "hr", "pl", "fr", "lu", "be", "nl"];
 const TIMEOUT_MS = 15_000;
 /** The detour is measured between route points this far before and after the station. */
 const DETOUR_WINDOW_KM = 2;
@@ -220,12 +219,12 @@ type AutocompleteResponse = {
 export class GooglePlaces implements PlacesProvider {
   readonly kind = "google" as const;
 
-  async suggest(input: string, sessionToken: string, europe = false): Promise<Suggestion[]> {
+  async suggest(input: string, sessionToken: string): Promise<Suggestion[]> {
     const q = input.trim().slice(0, 200);
     if (q.length < 3) return [];
     const data = await post<AutocompleteResponse>(AUTOCOMPLETE_URL, {
       input: q,
-      includedRegionCodes: europe ? EUROPE_REGIONS : REGIONS,
+      includedRegionCodes: REGIONS,
       languageCode: "en",
       ...(/^[A-Za-z0-9_-]{1,36}$/.test(sessionToken) ? { sessionToken } : {}),
     });

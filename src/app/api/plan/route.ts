@@ -4,14 +4,11 @@ import { runPlan, type PlanEvent } from "@/lib/planner/run";
 import { loadSettings } from "@/lib/settings";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
+import { readEnds, type EndsBody } from "@/lib/trip-input";
 
 export const maxDuration = 60;
 
-type Body = {
-  fromPlaceId?: string;
-  toPlaceId?: string;
-  fromLabel?: string;
-  toLabel?: string;
+type Body = EndsBody & {
   carId?: string;
   rangeKm?: number;
   departure?: string | null;
@@ -26,8 +23,6 @@ function bad(message: string, status = 400) {
  * Plans fuel stops for one trip. Streams newline-delimited JSON: progress events,
  * then one { type: "result" } event.
  */
-const label = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : undefined);
-
 export async function POST(request: Request) {
   const supabase = await supabaseServer();
   const {
@@ -35,10 +30,10 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser();
   if (!user) return bad("Sign in first.", 401);
 
-  const body = (await request.json().catch(() => ({}))) as Body;
+  const body = ((await request.json().catch(() => null)) ?? {}) as Body;
   const settings = await loadSettings(supabase);
-  if (!body.fromPlaceId || !body.toPlaceId) return bad("Pick a start and a destination from the suggestions.");
-  if (body.fromPlaceId === body.toPlaceId) return bad("Start and destination are the same place.");
+  const ends = readEnds(body);
+  if (typeof ends === "string") return bad(ends);
   const rangeKm = Number(body.rangeKm);
   if (!Number.isFinite(rangeKm) || rangeKm < 0 || rangeKm > 2000) return bad("Enter the range from your dashboard in km.");
 
@@ -69,10 +64,7 @@ export async function POST(request: Request) {
       try {
         const result = await runPlan(
           {
-            fromPlaceId: body.fromPlaceId!,
-            toPlaceId: body.toPlaceId!,
-            fromLabel: label(body.fromLabel),
-            toLabel: label(body.toLabel),
+            ...ends,
             departure,
             rangeKm,
             arriveFull: body.arriveFull === true,
@@ -92,8 +84,9 @@ export async function POST(request: Request) {
           JSON.stringify({
             reference,
             lastStep,
-            fromPlaceId: body.fromPlaceId,
-            toPlaceId: body.toPlaceId,
+            // Where the phone is stays out of the logs.
+            fromPlaceId: ends.from.position ? "phone location" : ends.from.placeId,
+            toPlaceId: ends.to.placeId,
             departure: departure.toISOString(),
             rangeKm,
             arriveFull: body.arriveFull === true,

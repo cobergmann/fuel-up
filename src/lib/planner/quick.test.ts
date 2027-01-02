@@ -22,7 +22,7 @@ class FakeLive implements RoutingProvider {
   readonly kind = "google" as const;
   readonly onRouteSlackKm = 0.3;
   measured: string[] = [];
-  constructor(private minutes: Record<string, number> = {}, private countries: RouteCountries = { abroad: [], germany: [], elsewhere: false }) {}
+  constructor(private minutes: Record<string, number> = {}, private countries: RouteCountries = { abroad: [], germany: [] }) {}
   async computeRoute(): Promise<Route> {
     return {
       origin: { placeId: "", label: "A", ...points[0] },
@@ -86,7 +86,7 @@ describe("the quick finder", () => {
     expect(await find([{ id: 1, km: 20, price: 1.5, hours: ["00:00", "00:00"] }])).toMatchObject({ kind: "no-station", reason: "closed" });
   });
 
-  const through = (...abroad: RouteCountries["abroad"]) => new FakeLive({}, { abroad, germany: [], elsewhere: true });
+  const through = (...abroad: RouteCountries["abroad"]) => new FakeLive({}, { abroad, germany: [] });
 
   it("finds a station in Austria when the trip starts or ends in another country", async () => {
     const s = [{ id: 1, km: 50, price: 1.5 }];

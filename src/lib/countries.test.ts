@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inAustria, inGermany, routeCountries } from "./countries";
+import { austriaAtKm, inAustria, inGermany, routeCountries } from "./countries";
 import type { LatLng } from "./geo";
 
 const wien = { lat: 48.2082, lng: 16.3738 };
@@ -35,12 +35,11 @@ describe("routeCountries", () => {
   const check = (points: LatLng[]) => routeCountries(points, 100);
 
   it("has nothing abroad on an Austrian route", () => {
-    expect(check([wien, linz, salzburg])).toEqual({ abroad: [], germany: [], elsewhere: false });
+    expect(check([wien, linz, salzburg])).toEqual({ abroad: [], germany: [] });
   });
 
   it("finds the German stretch, in km along the route", () => {
-    const { germany, elsewhere } = check([salzburg, traunstein, rosenheim, innsbruck]);
-    expect(elsewhere).toBe(false);
+    const { germany } = check([salzburg, traunstein, rosenheim, innsbruck]);
     expect(germany).toHaveLength(1);
     expect(germany[0].fromKm).toBeGreaterThan(0);
     expect(germany[0].toKm).toBeGreaterThan(germany[0].fromKm);
@@ -61,8 +60,9 @@ describe("routeCountries", () => {
     expect(abroad[1].toKm).toBeCloseTo(100);
   });
 
-  it("flags any other country", () => {
-    expect(check([innsbruck, bozen]).elsewhere).toBe(true);
-    expect(check([wien, brno]).elsewhere).toBe(true);
+  it("knows where a route gets to Austria", () => {
+    expect(austriaAtKm(check([salzburg, muenchen]), 100)).toBe(0);
+    expect(austriaAtKm(check([muenchen, traunstein, salzburg]), 100)).toBeGreaterThan(50);
+    expect(austriaAtKm(check([muenchen, traunstein]), 100)).toBeNull();
   });
 });

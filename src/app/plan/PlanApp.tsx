@@ -6,6 +6,7 @@ import { ArrowRight, ErrorText, Logo, Toggle } from "@/components/ui";
 import type { Suggestion } from "@/lib/google/types";
 import type { PlanEvent, PlanResult } from "@/lib/planner/run";
 import { AddressSearch } from "./AddressSearch";
+import { NO_LOCATION, startOf } from "./location";
 import { Calculating, type Progress } from "./Calculating";
 import { Results } from "./Results";
 
@@ -22,6 +23,7 @@ function toLocalInput(d: Date): string {
 
 export function PlanApp({ cars, live }: Props) {
   const [view, setView] = useState<View>({ kind: "form" });
+  /** Null = the phone's location. */
   const [from, setFrom] = useState<Suggestion | null>(null);
   const [to, setTo] = useState<Suggestion | null>(null);
   const [carId, setCarId] = useState(cars[0].id);
@@ -35,7 +37,7 @@ export function PlanApp({ cars, live }: Props) {
 
   const car = cars.find((c) => c.id === carId)!;
   const rangeKm = Number(range);
-  const ready = from && to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "");
+  const ready = to && range !== "" && Number.isFinite(rangeKm) && (leaving === "now" || when !== "");
 
   async function plan() {
     if (!ready) return;
@@ -44,16 +46,24 @@ export function PlanApp({ cars, live }: Props) {
     setView({ kind: "calculating" });
     const ctrl = new AbortController();
     abort.current = ctrl;
+    let start;
+    try {
+      start = await startOf(from);
+    } catch {
+      if (ctrl.signal.aborted) return;
+      setError(NO_LOCATION);
+      setView({ kind: "form" });
+      return;
+    }
+    if (ctrl.signal.aborted) return;
     try {
       const res = await fetch("/api/plan", {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: ctrl.signal,
         body: JSON.stringify({
-          fromPlaceId: from!.placeId,
-          toPlaceId: to!.placeId,
-          fromLabel: from!.primary,
-          toLabel: to!.primary,
+          from: start,
+          to: { placeId: to!.placeId, label: to!.primary },
           carId,
           rangeKm,
           arriveFull,
@@ -95,7 +105,7 @@ export function PlanApp({ cars, live }: Props) {
     setView({ kind: "form" });
   }
 
-  const header = { from: from?.primary ?? "", to: to?.primary ?? "", car: car.name, rangeKm, leaving: leaving === "now" ? null : when };
+  const header = { from: from?.primary ?? "My location", to: to?.primary ?? "", car: car.name, rangeKm, leaving: leaving === "now" ? null : when };
 
   if (view.kind === "search") {
     return (
@@ -123,17 +133,25 @@ export function PlanApp({ cars, live }: Props) {
         {field === "from" ? "From" : "To"}
       </span>
       <button type="button" onClick={() => setView({ kind: "search", field })}
-        aria-label={value ? `${field === "from" ? "From" : "To"}: ${value.primary}. Change` : `Pick ${field === "from" ? "start" : "destination"}`}
+        aria-label={value ? `${field === "from" ? "From" : "To"}: ${value.primary}. Change` : field === "from" ? "From: my location. Change" : "Pick destination"}
         className="flex min-h-[52px] flex-col items-start justify-center border-b-[1.5px] border-ink pt-1 pb-1.5 text-left">
         {value ? (
           <>
             <span className="text-lg font-medium">{value.primary}</span>
             <span className="hint">{value.secondary}</span>
           </>
+        ) : field === "from" ? (
+          <>
+            <span className="text-lg font-medium">My location</span>
+            <span className="hint">Tap to pick an address instead</span>
+          </>
         ) : (
-          <span className="text-lg text-muted">{field === "from" ? "Where you start" : "Where you’re going"}</span>
+          <span className="text-lg text-muted">Where you’re going</span>
         )}
       </button>
+      {field === "from" && value && (
+        <button type="button" onClick={() => setFrom(null)} className="flex min-h-11 items-center self-start text-[15px] font-semibold underline">Use my location</button>
+      )}
     </div>
   );
 
@@ -208,7 +226,7 @@ export function PlanApp({ cars, live }: Props) {
         <button type="button" onClick={plan} disabled={!ready} className="btn-primary">
           Plan my stops <ArrowRight />
         </button>
-        <p className="hint text-center">Stops are in Austria. Trips can start, end or pass through Germany.</p>
+        <p className="hint text-center">Stops are in Austria. Trips can start or end abroad.</p>
       </div>
     </main>
   );

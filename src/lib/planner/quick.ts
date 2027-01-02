@@ -1,11 +1,12 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { austriaAtKm, spansKm } from "../countries";
 import { cumulativeKm, pointAtKm, projectOntoPolyline } from "../geo";
 import { NoRouteError, type Detour, type PlaceRef, type RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import { boxAround, linkEControl, type Linked } from "../stations/link";
 import type { FuelType } from "../vehicles";
-import { collectStations, MAX_OFF_ROUTE_KM, NO_ADDRESS, NO_NAME, ON_ROUTE_STOP_MIN, onRouteTest, openingOf } from "./nearby";
+import { collectStations, MAX_OFF_ROUTE_KM, NO_ADDRESS, NO_NAME, ON_ROUTE_STOP_MIN, onRouteTest, openingOf, searchKms } from "./nearby";
 import { round, rungs } from "./plan";
 import { mapsUrl } from "./run";
 import { noonBetween } from "./time";
@@ -74,14 +75,13 @@ export async function findStation(req: QuickRequest, routing: RoutingProvider, s
     return { kind: "source-down", source: "route" };
   }
   const { abroad } = route.countries;
-  const abroadKm = round(abroad.reduce((a, g) => a + g.toKm - g.fromKm, 0), 0);
+  const abroadKm = round(spansKm(abroad), 0);
   const leftAtEnd = req.rangeKm - route.distanceKm;
   const arriveRangeKm = leftAtEnd >= settings.safetyReserveKm ? round(leftAtEnd, 0) : null;
 
   // We only know stations in Austria, so the range has to last until the route gets there.
-  const entryKm = abroad[0]?.fromKm === 0 ? abroad[0].toKm : 0;
-  const neverThere = abroad.length === 1 && entryKm >= route.distanceKm - 0.01;
-  if (neverThere || entryKm > req.rangeKm) return { kind: "austria-out-of-reach", atKm: neverThere ? null : round(entryKm, 0), arriveRangeKm };
+  const entryKm = austriaAtKm(route.countries, route.distanceKm);
+  if (entryKm === null || entryKm > req.rangeKm) return { kind: "austria-out-of-reach", atKm: entryKm && round(entryKm, 0), arriveRangeKm };
 
   // Route km → position on the geometry (a mock route's line is shorter than its road distance).
   const cum = cumulativeKm(route.points);
@@ -89,10 +89,7 @@ export async function findStation(req: QuickRequest, routing: RoutingProvider, s
 
   // Prices along the part of the route in range. We have none outside Austria.
   const reachKm = Math.min(route.distanceKm, req.rangeKm);
-  const kms: number[] = [];
-  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) if (!abroad.some((a) => km >= a.fromKm && km <= a.toKm)) kms.push(km);
-  // Both ends of each stretch abroad, for the last stations before it and the first after it.
-  for (const km of abroad.flatMap((a) => [a.fromKm, a.toKm])) if (km > 0 && km < route.distanceKm && km <= reachKm) kms.push(km);
+  const kms = searchKms(abroad, route.distanceKm, reachKm, settings.searchSpacingKm);
   const found = await collectStations(kms.map((km) => pointAtKm(route.points, km / scale, cum)), req.fuel, settings, deadline, route.distanceKm);
   if (found === "source-down") return { kind: "source-down", source: "prices" };
   if (typeof found === "string") return { kind: found };

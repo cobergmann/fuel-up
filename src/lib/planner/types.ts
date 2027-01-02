@@ -74,8 +74,10 @@ export type BaselineStation = {
   /** Shown price, or an estimate (see estimated). */
   price: number;
   estimated: boolean;
-  /** Stands for "any station here" in Germany, where we know no stations or prices. */
-  german?: boolean;
+  /** Stands for "any station here" outside Austria, where we know no stations. */
+  abroad?: boolean;
+  /** We don't even have an average price for the country. */
+  unpriced?: boolean;
 };
 
 export type Baseline = {

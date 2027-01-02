@@ -8,20 +8,10 @@ import type { QuickResult } from "@/lib/planner/quick";
 import type { FuelType } from "@/lib/vehicles";
 import { AddressSearch } from "../plan/AddressSearch";
 import { clock, perLitre } from "../plan/format";
-import { MapsButton, Outcome, Warn } from "../plan/Results";
+import { NO_LOCATION, startOf } from "../plan/location";
+import { AustriaOutOfReach, MapsButton, NoRoute, Outcome, Warn } from "../plan/Results";
 
 type View = { kind: "form" } | { kind: "search"; field: "from" | "to" } | { kind: "finding" } | { kind: "result"; result: QuickResult };
-
-function locate(): Promise<{ lat: number; lng: number }> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error());
-    navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), reject, {
-      enableHighAccuracy: true,
-      timeout: 15_000,
-      maximumAge: 60_000,
-    });
-  });
-}
 
 /** For visitors without an account: where to fill up on the way, from the range left alone. */
 export function QuickApp({ live }: { live: boolean }) {
@@ -31,6 +21,8 @@ export function QuickApp({ live }: { live: boolean }) {
   const [to, setTo] = useState<Suggestion | null>(null);
   const [range, setRange] = useState("");
   const [fuel, setFuel] = useState<FuelType | null>(null);
+  /** Hidden until the page is loaded again: without an account there is nowhere to keep the choice. */
+  const [showHint, setShowHint] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
@@ -50,9 +42,9 @@ export function QuickApp({ live }: { live: boolean }) {
 
     let start;
     try {
-      start = from ? { placeId: from.placeId, label: from.primary } : await locate();
+      start = await startOf(from);
     } catch {
-      return fail("We couldn’t get your location. Allow it in your browser, or tap “My location” and pick a start address.");
+      return fail(NO_LOCATION);
     }
     if (ctrl.signal.aborted) return;
     try {
@@ -77,7 +69,7 @@ export function QuickApp({ live }: { live: boolean }) {
 
   if (view.kind === "search") {
     return (
-      <AddressSearch field={view.field} live={live} onClose={back} hint="Pick one from the list." europe
+      <AddressSearch field={view.field} live={live} onClose={back}
         onPick={(s) => {
           if (view.field === "from") setFrom(s);
           else setTo(s);
@@ -109,7 +101,7 @@ export function QuickApp({ live }: { live: boolean }) {
         <QuickResultView result={view.result} live={live} />
         <div className="mt-auto flex flex-col gap-3 px-5 pt-6 pb-5">
           <button type="button" onClick={back} className="btn-outline h-14 w-full text-[17px]">New search</button>
-          <AccountHint />
+          {showHint && <AccountHint open onHide={() => setShowHint(false)} />}
         </div>
       </main>
     );
@@ -160,7 +152,7 @@ export function QuickApp({ live }: { live: boolean }) {
       <div className="mt-auto flex flex-col gap-2.5 px-5 pt-4 pb-5">
         <button type="button" onClick={find} disabled={!ready} className="btn-primary">Find my station <ArrowRight /></button>
         <p className="hint text-center">Stations are in Austria. Trips can start or end abroad. We don’t store your location or trip.</p>
-        <AccountHint />
+        {showHint && <AccountHint onHide={() => setShowHint(false)} />}
       </div>
     </main>
   );
@@ -175,11 +167,22 @@ function Header() {
   );
 }
 
-function AccountHint() {
+/** What an account adds. Closed on the search form, open under a result. */
+function AccountHint({ open = false, onHide }: { open?: boolean; onHide: () => void }) {
   return (
-    <p className="hint text-center">
-      Want your savings in euros, or several stops? <Link href="/signup" className="font-semibold text-ink underline">Create an account</Link>
-    </p>
+    <div className="flex items-start gap-2 border-t border-line pt-2 text-[13px] leading-[1.45] text-muted">
+      <details open={open} className="flex-1">
+        <summary className="cursor-pointer py-2 font-semibold">What you’d also get with an account</summary>
+        <ul className="flex list-disc flex-col gap-0.5 pl-4">
+          <li>Litres, cost and savings in euros for your own car</li>
+          <li>Several stops on long trips, and plans to compare</li>
+          <li>Trips that start later</li>
+          <li>A last stop so you arrive with a full tank</li>
+        </ul>
+        <Link href="/signup" className="flex min-h-11 items-center self-start font-semibold text-ink underline">Create an account</Link>
+      </details>
+      <button type="button" onClick={onHide} aria-label="Hide what an account adds" className="-mt-1 flex min-h-11 flex-none items-center px-2 underline">Hide</button>
+    </div>
   );
 }
 
@@ -231,16 +234,10 @@ function QuickResultView({ result, live }: { result: QuickResult; live: boolean 
           {result.abroadKm > 0 && " Part of this trip is outside Austria, and we only have Austrian prices."}
         </Outcome>
       );
-    case "austria-out-of-reach": {
-      const lasts = result.arriveRangeKm !== null && ` Your tank lasts without a stop: you’d arrive with about ${result.arriveRangeKm} km of range left.`;
-      return result.atKm === null ? (
-        <Outcome title="This trip doesn’t go through Austria">We only have Austrian fuel prices, so we can’t suggest a station on this route.{lasts}</Outcome>
-      ) : (
-        <Outcome title="Your range doesn’t reach Austria">You’d get to Austria after about {result.atKm} km. We only have Austrian fuel prices, so refuel before then and search again with your new range.</Outcome>
-      );
-    }
+    case "austria-out-of-reach":
+      return <AustriaOutOfReach atKm={result.atKm} arriveRangeKm={result.arriveRangeKm} />;
     case "no-route":
-      return <Outcome title="No route found">We found no way to drive from your start to your destination.</Outcome>;
+      return <NoRoute />;
     case "source-down":
       return <Outcome title={result.source === "prices" ? "Fuel prices aren’t coming through" : "Route planning is unavailable"}>Try again in a few minutes.</Outcome>;
     case "no-prices":

@@ -1,4 +1,5 @@
 import "server-only";
+import type { Span } from "../countries";
 import { type LatLng } from "../geo";
 import type { Route } from "../google/types";
 import type { Settings } from "../settings";
@@ -54,6 +55,15 @@ export function onRouteTest(route: Route, live: boolean) {
   const kmhAt = speedAlong(route);
   return (x: { offKm: number; side: "left" | "right"; routeKm: number }, motorway: boolean) =>
     live && x.side === "right" && (motorway ? x.offKm <= SERVICE_AREA_KM : x.offKm <= BESIDE_ROAD_KM && kmhAt(x.routeKm) < FAST_ROAD_KMH);
+}
+
+/** Km along the route at which to ask for stations, up to `reachKm`. We only know stations in Austria. */
+export function searchKms(abroad: Span[], distanceKm: number, reachKm: number, spacingKm: number): number[] {
+  const kms: number[] = [];
+  for (let km = 0; km <= reachKm; km += spacingKm) if (!abroad.some((a) => km >= a.fromKm && km <= a.toKm)) kms.push(km);
+  // Both ends of each stretch abroad, for the last stations before it and the first after it.
+  for (const km of abroad.flatMap((a) => [a.fromKm, a.toKm])) if (km > 0 && km < distanceKm - 0.01 && km <= reachKm) kms.push(km);
+  return kms;
 }
 
 /** Every station E-Control lists around the points, or why there is none to work with. */

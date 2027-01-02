@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../settings";
-import { baseline, buildPlans, bestPlan, noStopNeeded, runsDryInGermany } from "./plan";
+import { baseline, buildPlans, bestPlan, noStopNeeded, runsDryAbroad } from "./plan";
 import { noonBetween, viennaTime } from "./time";
 import type { Candidate, PlanInput } from "./types";
 
@@ -371,16 +371,16 @@ describe("long stretches in Germany", () => {
 
   it("finds where the car runs dry, and only blames Germany for its own stretch", () => {
     const germany = [{ fromKm: 295, toKm: 1000 }];
-    expect(runsDryInGermany(input({ routeKm: 1000, rangeNowKm: 150, candidates: austria }), germany)).toBeCloseTo(906.7, 0);
-    expect(runsDryInGermany(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), germany)).toBeNull();
-    expect(runsDryInGermany(input({ routeKm: 1000, rangeNowKm: 60, candidates: austria }), germany)).toBeNull(); // stuck before km 50, in Austria
+    expect(runsDryAbroad(input({ routeKm: 1000, rangeNowKm: 150, candidates: austria }), germany)).toBeCloseTo(906.7, 0);
+    expect(runsDryAbroad(input({ routeKm: 900, rangeNowKm: 150, candidates: austria }), germany)).toBeNull();
+    expect(runsDryAbroad(input({ routeKm: 1000, rangeNowKm: 60, candidates: austria }), germany)).toBeNull(); // stuck before km 50, in Austria
   });
 
   it("must reach the first Austrian station when starting in Germany", () => {
     const germany = [{ fromKm: 0, toKm: 140 }];
     const candidates = [station("Border", 145, 1.6)];
-    expect(runsDryInGermany(input({ rangeNowKm: 180, candidates }), germany)).toBeCloseTo(130);
-    expect(runsDryInGermany(input({ rangeNowKm: 200, candidates }), germany)).toBeNull();
+    expect(runsDryAbroad(input({ rangeNowKm: 180, candidates }), germany)).toBeCloseTo(130);
+    expect(runsDryAbroad(input({ rangeNowKm: 200, candidates }), germany)).toBeNull();
   });
 });
 
