@@ -51,8 +51,6 @@ export type RouteCountries = {
   abroad: Span[];
   /** Stretches of the route in Germany, in km along the route. */
   germany: Span[];
-  /** True if any part of the route is in neither Austria nor Germany. */
-  elsewhere: boolean;
 };
 
 /** Which countries a route runs through. `distanceKm` is the road distance the geometry stands for. */
@@ -74,14 +72,20 @@ export function routeCountries(points: LatLng[], distanceKm: number): RouteCount
   };
   const abroad = collector();
   const germany = collector();
-  let elsewhere = false;
   points.forEach((p, i) => {
     const km = cum[i] * scale;
     const outside = !inAustria(p);
-    const german = outside && inGermany(p);
     abroad.add(outside, km);
-    germany.add(german, km);
-    if (outside && !german) elsewhere = true;
+    germany.add(outside && inGermany(p), km);
   });
-  return { abroad: abroad.spans, germany: germany.spans, elsewhere };
+  return { abroad: abroad.spans, germany: germany.spans };
+}
+
+export const spansKm = (spans: Span[]) => spans.reduce((a, s) => a + s.toKm - s.fromKm, 0);
+
+/** Where the route first gets to Austria, in km from the start. Null if it never does. */
+export function austriaAtKm({ abroad }: RouteCountries, distanceKm: number): number | null {
+  const first = abroad[0];
+  if (!first || first.fromKm > 0) return 0;
+  return abroad.length === 1 && first.toKm >= distanceKm - 0.01 ? null : first.toKm;
 }

@@ -1,6 +1,7 @@
 import "server-only";
+import { austriaAtKm, spansKm } from "../countries";
 import { cumulativeKm, haversineKm, pointAtKm, projectOntoPolyline } from "../geo";
-import type { Detour, Endpoint, RoutingProvider } from "../google/types";
+import { NoRouteError, type Detour, type Endpoint, type PlaceRef, type RoutingProvider } from "../google/types";
 import type { Settings } from "../settings";
 import type { EControlStation } from "../stations/econtrol";
 import { averagePrices } from "../stations/bulletin";
@@ -8,8 +9,8 @@ import { boxAround, linkEControl, type Linked, type MasterStation } from "../sta
 import { openingFromHours } from "../stations/opening";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FuelType } from "../vehicles";
-import { collectStations, MAX_OFF_ROUTE_KM, NO_ADDRESS, NO_NAME, ON_ROUTE_STOP_MIN, onRouteTest, openingOf, speedAlong } from "./nearby";
-import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, needsFuel, noStopNeeded, planValue, round, runsDryInGermany } from "./plan";
+import { collectStations, MAX_OFF_ROUTE_KM, NO_ADDRESS, NO_NAME, ON_ROUTE_STOP_MIN, onRouteTest, openingOf, searchKms, speedAlong } from "./nearby";
+import { baseline as computeBaseline, buildPlans, litresNow, litresPerKm, needsFuel, noStopNeeded, planValue, round, runsDryAbroad } from "./plan";
 import type { BaselineStation, Candidate, Plan, PlanInput } from "./types";
 
 /** Off-route stations measured per stretch of route: the cheapest ones. */
@@ -21,17 +22,14 @@ const MEASURE_AT_END = 4;
 const MEASURE_IN_REACH = 2;
 /** When no plan keeps to the limits: further stations measured, the ones closest to the route. */
 const MEASURE_WHEN_STUCK = 8;
-/** Where a driver could stop in Germany, for the baseline: we don't know the real stations. */
-const GERMAN_STATION_EVERY_KM = 10;
+/** Where a driver could stop outside Austria, for the baseline: we don't know the real stations. */
+const FOREIGN_STATION_EVERY_KM = 10;
 /** "The prices E-Control shows around it": the nearest priced stations to an unpriced one. */
 const NEARBY_PRICED = 5;
 
 export type TripRequest = {
-  fromPlaceId: string;
-  toPlaceId: string;
-  /** The suggestion text the user picked, for display. */
-  fromLabel?: string;
-  toLabel?: string;
+  from: PlaceRef;
+  to: PlaceRef;
   departure: Date;
   rangeKm: number;
   /** Fill up once more close to the destination. */
@@ -40,7 +38,7 @@ export type TripRequest = {
 };
 
 export type PlanEvent =
-  | { type: "route"; distanceKm: number; from: string; to: string; germanyKm: number }
+  | { type: "route"; distanceKm: number; from: string; to: string; abroadKm: number }
   | { type: "need"; litresNow: number; litresNeeded: number; stopNeeded: boolean }
   | { type: "prices"; done: number; total: number }
   | { type: "detours"; stations: number }
@@ -79,7 +77,7 @@ export type PlanView = {
 
 export type BaselineView = { name: string; price: number; estimated: boolean; german: boolean };
 
-export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; germanyKm: number; arriveFull: boolean };
+export type TripView = { from: string; to: string; distanceKm: number; departure: string; carName: string; rangeKm: number; /** Outside Austria, Germany included. */ abroadKm: number; germanyKm: number; arriveFull: boolean };
 
 /** The values behind a result, to explain it. */
 export type RulesView = { fullTankWithinKm: number; extraStopEur: number; minPlanGapEur: number; safetyReserveKm: number; maxStops: number; maxDetourMin: number };
@@ -93,10 +91,12 @@ export type NoStationReason = "none" | "closed" | "detour" | "too-far";
 
 export type PlanResult =
   | { kind: "no-saving"; trip: TripView; baseline: BaselineView; rules: RulesView }
-  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; rules: RulesView }
+  | { kind: "plans"; trip: TripView; plans: PlanView[]; baseline: BaselineView | null; /** No saving, because stopping as usual would mean a country whose prices we don't know. */ usualStopUnpriced: boolean; pricesCheckedAt: string; departureNotice: boolean; germanyCheaper: boolean; rules: RulesView }
   | { kind: "no-stop"; trip: TripView; arriveRangeKm: number; noFinalStation?: boolean }
-  | { kind: "dry-in-germany"; trip: TripView; atKm: number; reserveKm: number }
-  | { kind: "outside-area"; from: string; to: string }
+  | { kind: "dry-abroad"; trip: TripView; atKm: number; reserveKm: number }
+  /** The trip needs fuel and the car can't get to Austria. atKm: where the route enters it, null if it never does. */
+  | { kind: "austria-out-of-reach"; trip: TripView; atKm: number | null; arriveRangeKm: number | null }
+  | { kind: "no-route" }
   | { kind: "no-station"; trip: TripView; reason: NoStationReason; rules: RulesView; /** Range left at the destination without a stop, km. Null if the car doesn't get there. */ arriveRangeKm: number | null; nearest: { name: string; km: number; mapsUrl: string } | null }
   | { kind: "source-down"; source: "prices" | "route" }
   /** E-Control answers, but without one usable price. tankLasts: the car gets there without a stop. */
@@ -135,22 +135,17 @@ export async function runPlan(
   // 1. Route.
   let route;
   try {
-    route = await routing.computeRoute(
-      { placeId: req.fromPlaceId, label: req.fromLabel },
-      { placeId: req.toPlaceId, label: req.toLabel },
-      req.departure,
-    );
+    route = await routing.computeRoute(req.from, req.to, req.departure);
   } catch (e) {
+    if (e instanceof NoRouteError) return { kind: "no-route" };
     console.error("route failed", e);
     return { kind: "source-down", source: "route" };
   }
-  const { germany, elsewhere } = route.countries;
-  const germanyKm = round(germany.reduce((a, g) => a + g.toKm - g.fromKm, 0), 0);
-  emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, germanyKm });
-
-  // 2. Country check. Stretches in Germany are crossed on Austrian fuel: we have no German prices,
-  // and Austria is nearly always cheaper. Whether the tank lasts is checked with the plans.
-  if (elsewhere) return { kind: "outside-area", from: route.origin.label, to: route.destination.label };
+  const { abroad, germany } = route.countries;
+  const abroadKm = round(spansKm(abroad), 0);
+  // Without a start, Google Maps begins where the phone is and offers navigation.
+  const mapsOrigin = req.from.position ? null : route.origin;
+  emit({ type: "route", distanceKm: round(route.distanceKm, 0), from: route.origin.label, to: route.destination.label, abroadKm });
 
   const trip: TripView = {
     from: route.origin.label,
@@ -159,7 +154,8 @@ export async function runPlan(
     departure: req.departure.toISOString(),
     carName: req.car.name,
     rangeKm: req.rangeKm,
-    germanyKm,
+    abroadKm,
+    germanyKm: round(spansKm(germany), 0),
     arriveFull: req.arriveFull,
   };
 
@@ -181,7 +177,7 @@ export async function runPlan(
     settings,
   };
 
-  // 3. Fuel need.
+  // 2. Fuel need.
   const c = litresPerKm(input);
   const now = litresNow(input);
   const needed = Math.max(0, route.distanceKm * c + settings.safetyReserveKm * c - now);
@@ -191,17 +187,20 @@ export async function runPlan(
     return { kind: "no-stop", trip, arriveRangeKm: round(req.rangeKm - route.distanceKm, 0) };
   }
 
+  // 3. Stretches outside Austria are crossed on Austrian fuel: those are the only prices we have.
+  // So the range has to last until the route gets there. Later stretches are checked with the plans.
+  const entryKm = austriaAtKm(route.countries, route.distanceKm);
+  if (needsFuel(input) && (entryKm === null || entryKm > req.rangeKm)) {
+    return { kind: "austria-out-of-reach", trip, atKm: entryKm && round(entryKm, 0), arriveRangeKm: req.rangeKm >= route.distanceKm ? round(req.rangeKm - route.distanceKm, 0) : null };
+  }
+
   // 4. Candidate stations along the part of the route the car can reach with up to maxStops fills.
   const reachKm = Math.min(route.distanceKm, req.rangeKm + settings.maxStops * (req.car.tankL / c));
   const queryPoints: { lat: number; lng: number }[] = [];
-  const inGermanyAt = (km: number) => germany.some((g) => km > g.fromKm && km < g.toKm);
-  const queryKms: number[] = [];
-  for (let km = 0; km <= reachKm; km += settings.searchSpacingKm) if (!inGermanyAt(km)) queryKms.push(km);
-  // Both ends of each German stretch, for the last stations before it and the first after it.
-  for (const km of germany.flatMap((g) => [g.fromKm, g.toKm])) if (km > 0 && km < route.distanceKm && km <= reachKm) queryKms.push(km);
+  const queryKms = searchKms(abroad, route.distanceKm, reachKm, settings.searchSpacingKm);
   // Around the destination, for the last stop.
-  const endsInGermany = germany.some((g) => g.toKm >= route.distanceKm);
-  if (req.arriveFull && !endsInGermany && reachKm >= route.distanceKm) queryKms.push(route.distanceKm);
+  const endsAbroad = abroad.some((a) => a.toKm >= route.distanceKm - 0.01);
+  if (req.arriveFull && !endsAbroad && reachKm >= route.distanceKm) queryKms.push(route.distanceKm);
   for (const km of queryKms) queryPoints.push(pointAtKm(route.points, km / scale, cum));
   const averagesPromise = germany.length ? averagePrices(req.car.fuel) : Promise.resolve(null);
   emit({ type: "prices", done: 0, total: queryPoints.length });
@@ -261,19 +260,23 @@ export async function runPlan(
       .slice(0, NEARBY_PRICED)
       .map((x) => x.price);
   const averages = await averagesPromise;
-  const german: BaselineStation[] = germany.flatMap((g) => {
+  const foreign: BaselineStation[] = abroad.flatMap((a) => {
     const list: BaselineStation[] = [];
-    for (let km = g.fromKm; km < g.toKm; km += GERMAN_STATION_EVERY_KM)
-      list.push({ id: `de:${Math.round(km)}`, name: "a station in Germany", routeKm: km, price: averages?.germany ?? 0, estimated: true, german: true });
+    for (let km = a.fromKm; km < a.toKm; km += FOREIGN_STATION_EVERY_KM) {
+      const price = germany.some((g) => km >= g.fromKm && km <= g.toKm) ? averages?.germany : undefined;
+      list.push({ id: `abroad:${Math.round(km)}`, name: "a station in Germany", routeKm: km, price: price ?? 0, estimated: true, abroad: true, unpriced: price === undefined });
+    }
     return list;
   });
-  // Without the German average, a baseline that stops in Germany has no price: no comparison then.
+  // A baseline that stops where we have no average price can't be compared with.
+  let usualStopUnpriced = false;
   const baselineOf = (detours: Map<string, Detour>) => {
     const b = computeBaseline(input, baselineFrom(detours));
-    return !averages && b?.stops.some((s) => s.station.german) ? null : b;
+    usualStopUnpriced = b?.stops.some((s) => s.station.unpriced) ?? false;
+    return usualStopUnpriced ? null : b;
   };
   const baselineFrom = (detours: Map<string, Detour>) => {
-    const list: BaselineStation[] = [...german];
+    const list: BaselineStation[] = [...foreign];
     for (const x of near) {
       const d = detours.get(String(x.s.id))?.min;
       if (d === undefined || d >= settings.onRouteDetourMin) continue;
@@ -439,7 +442,8 @@ export async function runPlan(
     name: base.stops[0].station.name,
     price: base.price,
     estimated: base.estimated,
-    german: base.stops[0].station.german ?? false,
+    // Abroad, only Germany has a price.
+    german: base.stops[0].station.abroad ?? false,
   };
   const rules: RulesView = {
     fullTankWithinKm: settings.fullTankWithinKm,
@@ -454,8 +458,8 @@ export async function runPlan(
     // The tank lasts; only the wish to arrive with a full tank can't be met, as no station works for the last stop.
     const arriveKm = req.rangeKm - route.distanceKm;
     if (arriveKm >= settings.safetyReserveKm) return { kind: "no-stop", trip, arriveRangeKm: round(arriveKm, 0), noFinalStation: true };
-    const atKm = germany.length ? runsDryInGermany(input, germany) : null;
-    if (atKm !== null) return { kind: "dry-in-germany", trip, atKm: round(atKm, 0), reserveKm: settings.safetyReserveKm };
+    const atKm = abroad.length ? runsDryAbroad(input, abroad) : null;
+    if (atKm !== null) return { kind: "dry-abroad", trip, atKm: round(atKm, 0), reserveKm: settings.safetyReserveKm };
   }
   if (!plans.length) {
     const atKm = failure?.atKm ?? 0;
@@ -477,7 +481,7 @@ export async function runPlan(
       reason,
       rules,
       arriveRangeKm: req.rangeKm >= route.distanceKm ? round(req.rangeKm - route.distanceKm, 0) : null,
-      nearest: next ? { name: next.name, km: round(next.routeKm, 0), mapsUrl: mapsUrl(route.origin, route.destination, [next]) } : null,
+      nearest: next ? { name: next.name, km: round(next.routeKm, 0), mapsUrl: mapsUrl(mapsOrigin, route.destination, [next]) } : null,
     };
   }
 
@@ -514,7 +518,7 @@ export async function runPlan(
       longDetour: s.station.detourMin > rules.maxDetourMin,
     })),
     lastStopKm: round(route.distanceKm - p.stops[p.stops.length - 1].station.routeKm, 0),
-    mapsUrl: mapsUrl(route.origin, route.destination, p.stops.map((s) => s.station)),
+    mapsUrl: mapsUrl(mapsOrigin, route.destination, p.stops.map((s) => s.station)),
   });
 
   return {
@@ -522,6 +526,7 @@ export async function runPlan(
     trip,
     plans: sorted.map(view),
     baseline: baselineView,
+    usualStopUnpriced,
     pricesCheckedAt: priceLookup.toISOString(),
     departureNotice: req.departure.getTime() - Date.now() > settings.departureNoticeMin * 60_000,
     germanyCheaper: averages !== null && averages.germany <= averages.austria,

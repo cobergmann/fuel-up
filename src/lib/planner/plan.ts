@@ -43,7 +43,7 @@ const downTo01 = (l: number) => Math.floor(l * 10 + EPS) / 10;
  * there is no Austrian baseline. Plans that buy different amounts are compared at this price.
  */
 function usualPrice(input: PlanInput, base: Baseline | null): number {
-  if (base && !base.stops.some((s) => s.station.german)) return base.price;
+  if (base && !base.stops.some((s) => s.station.abroad)) return base.price;
   const prices = input.candidates.flatMap((s) => (s.price === null ? [] : [s.price]));
   return prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : 0;
 }
@@ -302,8 +302,8 @@ export const planValue = (p: Plan) => p.saved ?? p.score;
  * counts as a plan with no added minutes, so a plan must save at least the gap against it.
  * `noSaving` is true when plans existed but none saved enough against the baseline.
  * A driver who wants to arrive with a full tank gets the stop even if it saves nothing.
- * A baseline that stops in Germany never drops a plan: "just refuel as usual" would send the
- * driver to a German station, which is what the plan is there to avoid.
+ * A baseline that stops abroad never drops a plan: "just refuel as usual" would send the
+ * driver to a foreign station, which is what the plan is there to avoid.
  *
  * The best plan with a top-up stop is added last if it passes the same rules. It never replaces a
  * plan that fills up at every stop: there is always at least one of those next to it.
@@ -324,7 +324,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null, relax = fals
       found = plansPerLimit(input, usual, rung);
     }
   const allFillUps = usable(found.fillUps);
-  const germanBase = base?.stops.some((s) => s.station.german) ?? false;
+  const baseAbroad = base?.stops.some((s) => s.station.abroad) ?? false;
 
   const baseInReserve = relax && !!base && base.stops[0].station.routeKm > input.rangeNowKm - input.settings.safetyReserveKm + EPS;
 
@@ -340,7 +340,7 @@ export function buildPlans(input: PlanInput, base: Baseline | null, relax = fals
     }
     return [...byStops.values()];
   };
-  const beatsBaseline = (p: Plan) => p.saved === null || germanBase || baseInReserve || input.arriveFull || p.saved >= minPlanGapEur;
+  const beatsBaseline = (p: Plan) => p.saved === null || baseAbroad || baseInReserve || input.arriveFull || p.saved >= minPlanGapEur;
   const beatenBy = (p: Plan, others: Plan[]) =>
     others.some((k) => k.minutesAdded <= p.minutesAdded && planValue(p) < planValue(k) + minPlanGapEur);
   const byValue = (a: Plan, b: Plan) => planValue(b) - planValue(a);
@@ -360,10 +360,10 @@ export function buildPlans(input: PlanInput, base: Baseline | null, relax = fals
 }
 
 /**
- * Km at which the car is down to its reserve on or because of a stretch through Germany, even
- * when it fills up at every usable station on the way. Null if Germany is not what stops the trip.
+ * Km at which the car is down to its reserve on or because of a stretch outside Austria, even
+ * when it fills up at every usable station on the way. Null if that is not what stops the trip.
  */
-export function runsDryInGermany(input: PlanInput, germany: Span[]): number | null {
+export function runsDryAbroad(input: PlanInput, abroad: Span[]): number | null {
   const c = litresPerKm(input);
   const reserveKm = input.settings.safetyReserveKm;
   const stations = input.candidates.filter((s) => s.price !== null && s.routeKm < input.routeKm).sort((a, b) => a.routeKm - b.routeKm);
@@ -381,7 +381,7 @@ export function runsDryInGermany(input: PlanInput, germany: Span[]): number | nu
     reach = Math.max(reach, s.routeKm - s.detourKm + input.car.tankL / c - reserveKm);
   }
   if (reach >= to - EPS) return null;
-  return germany.some((g) => g.fromKm < to && g.toKm > from) ? Math.max(0, reach) : null;
+  return abroad.some((a) => a.fromKm < to && a.toKm > from) ? Math.max(0, reach) : null;
 }
 
 export function round(n: number, digits: number): number {

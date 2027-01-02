@@ -44,10 +44,15 @@ function PlanCard({ plan, best, live, rules, fullWithinKm }: { rules: RulesView;
       <div className="flex items-stretch border-b border-line">
         <div className="flex flex-1 flex-col gap-0.5 px-4 py-3">
           <span className="field-label">{plan.tag}</span>
-          <span className={`flex items-baseline gap-1.5 ${best && (plan.saved ?? 0) >= 0 ? "text-green" : ""}`}>
-            <span className="font-mono text-[28px] leading-[1.1] font-semibold">{plan.saved === null ? "–" : euro(Math.abs(plan.saved))}</span>
-            <span className="text-[15px] font-medium">{plan.saved !== null && plan.saved < 0 ? "more than usual" : "saved"}</span>
-          </span>
+          {plan.saved === null ? (
+            <span className="flex items-baseline gap-1.5">
+              <span className="font-mono text-[28px] leading-[1.1] font-semibold">{euro(plan.cost)}</span>
+              <span className="text-[15px] font-medium">for {litres(plan.litres)}</span>
+            </span>
+          ) : <span className={`flex items-baseline gap-1.5 ${best && plan.saved >= 0 ? "text-green" : ""}`}>
+            <span className="font-mono text-[28px] leading-[1.1] font-semibold">{euro(Math.abs(plan.saved))}</span>
+            <span className="text-[15px] font-medium">{plan.saved < 0 ? "more than usual" : "saved"}</span>
+          </span>}
         </div>
         <div className="flex w-24 flex-col items-center justify-center gap-0.5 border-l border-line py-3">
           <span className="field-label">Detour</span>
@@ -81,7 +86,7 @@ function PlanCard({ plan, best, live, rules, fullWithinKm }: { rules: RulesView;
       {fullWithinKm !== null && plan.lastStopKm > fullWithinKm && (
         <Warn>We found no usable station within {fullWithinKm} km of your destination. You drive about {plan.lastStopKm} km after the last stop.</Warn>
       )}
-      {plan.stops.length > 1 && <p className="hint mx-4 mt-2">Total {euro(plan.cost)} for {litres(plan.litres)}</p>}
+      {plan.stops.length > 1 && plan.saved !== null && <p className="hint mx-4 mt-2">Total {euro(plan.cost)} for {litres(plan.litres)}</p>}
       <MapsButton href={plan.mapsUrl} primary={best} />
     </article>
   );
@@ -115,32 +120,48 @@ export function Outcome({ title, children, action }: { title: string; children?:
   );
 }
 
+export function AustriaOutOfReach({ atKm, arriveRangeKm, action }: { atKm: number | null; arriveRangeKm: number | null; action?: ReactNode }) {
+  return atKm === null ? (
+    <Outcome title="This trip doesn’t go through Austria" action={action}>
+      We only have Austrian fuel prices, so we can’t suggest a station on this route.
+      {arriveRangeKm !== null && ` Without a stop, you’d arrive with about ${arriveRangeKm} km of range left.`}
+    </Outcome>
+  ) : (
+    <Outcome title="Your range doesn’t reach Austria" action={action}>
+      You’d get to Austria after about {atKm} km. We only have Austrian fuel prices, so refuel before then and search again with your new range.
+    </Outcome>
+  );
+}
+
+export function NoRoute({ action }: { action?: ReactNode }) {
+  return <Outcome title="No route found" action={action}>We found no way to drive from your start to your destination.</Outcome>;
+}
+
 export function Results({ header, result, live, onBack, onRetry }: Props) {
   const retry = <button type="button" onClick={onRetry} className="btn-outline h-11">Try again</button>;
   const change = <button type="button" onClick={onBack} className="btn-outline h-11">Change trip</button>;
 
   let body: ReactNode;
   switch (result.kind) {
-    case "outside-area":
-      body = (
-        <Outcome title="Austria and Germany only, for now" action={change}>
-          The fastest route from {result.from} to {result.to} runs through another country, so we can’t plan it yet.
-        </Outcome>
-      );
+    case "austria-out-of-reach":
+      body = <AustriaOutOfReach atKm={result.atKm} arriveRangeKm={result.arriveRangeKm} action={change} />;
+      break;
+    case "no-route":
+      body = <NoRoute action={change} />;
       break;
     case "no-stop":
       body = (
         <Outcome title="No stop needed">
           You arrive with about <span className="font-mono font-semibold text-ink">{result.arriveRangeKm}</span> km of range left.
-          {result.noFinalStation && (result.trip.germanyKm > 0
-            ? " We found no Austrian station to fill up at on your way, and we don’t have German prices, so we can’t suggest a final stop."
+          {result.noFinalStation && (result.trip.abroadKm > 0
+            ? " We found no Austrian station to fill up at on your way, and we don’t have prices outside Austria, so we can’t suggest a final stop."
             : " We found no open station with a price to fill up at before you arrive, so we can’t suggest a final stop.")}
         </Outcome>
       );
       break;
-    case "dry-in-germany":
+    case "dry-abroad":
       body = (
-        <Outcome title="You’d need to refuel in Germany" action={change}>
+        <Outcome title="You’d need to refuel outside Austria" action={change}>
           About <span className="font-mono font-semibold text-ink">{result.atKm}</span> km into the trip you’d be down to your last{" "}
           <span className="font-mono font-semibold text-ink">{result.reserveKm}</span> km of range, before the next Austrian station or your destination. We only have Austrian prices, so we can’t plan this one.
         </Outcome>
@@ -221,9 +242,13 @@ export function Results({ header, result, live, onBack, onRetry }: Props) {
               </p>}
             </>
           )}
-          {result.trip.germanyKm > 0 && (
+          {result.usualStopUnpriced && (
+            <p className="mx-5 mt-2 text-sm leading-[1.4]">We can’t show a saving: waiting for the fuel warning would mean refuelling outside Austria, where we don’t know the price.</p>
+          )}
+          {result.trip.abroadKm > 0 && (
             <p className={`mx-5 mt-3 text-[13px] leading-[1.4] ${result.germanyCheaper ? "rounded bg-warn px-3 py-2 font-medium" : "text-muted"}`}>
-              About {result.trip.germanyKm} km of this trip are in Germany. We only suggest Austrian stations, and make sure the tank lasts.
+              About {result.trip.abroadKm} km of this trip are outside Austria. We only suggest Austrian stations, and make sure the tank lasts.
+              {result.trip.abroadKm > result.trip.germanyKm && " Fuel may be cheaper abroad, but we can’t check that for every country."}
               {result.germanyCheaper && " Right now fuel is cheaper on average in Germany, so filling up there may cost less."}
             </p>
           )}

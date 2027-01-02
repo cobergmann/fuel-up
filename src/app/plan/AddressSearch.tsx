@@ -8,13 +8,10 @@ type Props = {
   live: boolean;
   onPick: (s: Suggestion) => void;
   onClose: () => void;
-  hint?: string;
-  /** Also offers places in the countries around Austria and Germany. */
-  europe?: boolean;
 };
 
 /** Full-screen address search. Only a picked suggestion can be used, so every address is valid. */
-export function AddressSearch({ field, live, onPick, onClose, hint = "Pick one from the list. Planning unlocks once start and destination are both set.", europe = false }: Props) {
+export function AddressSearch({ field, live, onPick, onClose }: Props) {
   const [q, setQ] = useState("");
   const [items, setItems] = useState<Suggestion[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -73,12 +70,12 @@ export function AddressSearch({ field, live, onPick, onClose, hint = "Pick one f
             aria-controls="suggestions"
             aria-activedescendant={shown[active] ? `opt-${active}` : undefined}
             autoComplete="off"
-            placeholder={europe ? "Address or place" : "Address in Austria or Germany"}
+            placeholder="Address or place"
             className="field-input"
           />
         </div>
       </div>
-      <p className="field-label mx-5 mt-5">{europe ? "Places in and around Austria" : "Places in Austria and Germany"}</p>
+      <p className="field-label mx-5 mt-5">Places in and around Austria</p>
       <ul id="suggestions" role="listbox" aria-label="Address suggestions" className="mx-5 mt-2 border-t border-line">
         {shown.map((s, i) => (
           <li key={s.placeId} id={`opt-${i}`} role="option" aria-selected={i === active} className="border-b border-line">
@@ -91,7 +88,7 @@ export function AddressSearch({ field, live, onPick, onClose, hint = "Pick one f
         ))}
       </ul>
       {error && <p role="alert" className="mx-5 mt-3 text-sm font-medium text-[#8a2a1b]">{error}</p>}
-      <p className="hint mx-5 mt-3">{hint}</p>
+      <p className="hint mx-5 mt-3">Pick one from the list.</p>
       {live ? (
         <p className="hint mx-5 mt-auto mb-5 text-right" translate="no">powered by Google</p>
       ) : (

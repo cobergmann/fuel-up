@@ -2,7 +2,7 @@ import { placesProvider } from "@/lib/google";
 import { refuseVisitor } from "@/lib/quota";
 import { supabaseServer } from "@/lib/supabase/server";
 
-/** Address suggestions for start and destination, limited to Austria and Germany for the trip planner. */
+/** Address suggestions for start and destination. */
 export async function GET(request: Request) {
   const supabase = await supabaseServer();
   const {
@@ -11,12 +11,11 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const q = url.searchParams.get("q") ?? "";
   const session = url.searchParams.get("session") ?? "";
-  // The quick finder needs addresses too, so visitors without an account may look some up. It also
-  // takes trips from and to other countries, which the trip planner refuses.
+  // The quick finder needs addresses too, so visitors without an account may look some up.
   const refused = user ? null : await refuseVisitor(request, "lookup");
   if (refused) return Response.json({ error: refused }, { status: 429 });
   try {
-    const suggestions = await placesProvider().suggest(q, session, !user);
+    const suggestions = await placesProvider().suggest(q, session);
     return Response.json({ suggestions, provider: placesProvider().kind });
   } catch (e) {
     // Google's error text (never the key) goes to the server log, for debugging.

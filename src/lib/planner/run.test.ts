@@ -29,7 +29,7 @@ class FakeLive implements RoutingProvider {
   readonly onRouteSlackKm = 0.3;
   measured: string[] = [];
   /** Seconds per km: 60 = a 60 km/h road, 30 = a 120 km/h motorway. */
-  constructor(private secPerKm = 60, private countries: RouteCountries = { abroad: [], germany: [], elsewhere: false }) {}
+  constructor(private secPerKm = 60, private countries: RouteCountries = { abroad: [], germany: [] }) {}
   async computeRoute(): Promise<Route> {
     const distanceKm = 74.4;
     return {
@@ -57,8 +57,8 @@ afterEach(() => {
 const plan = (routing: RoutingProvider, over: Partial<TripRequest> = {}): Promise<PlanResult> =>
   runPlan(
     {
-      fromPlaceId: "a",
-      toPlaceId: "b",
+      from: { placeId: "a" },
+      to: { placeId: "b" },
       departure: new Date(),
       rangeKm: 100,
       arriveFull: false,
@@ -186,12 +186,12 @@ describe("runPlan through Germany", () => {
       return de === null ? new Response("", { status: 500 }) : new Response(`${today},AT,Austria,1.6,1.8\n${today},DE,Germany,${de},2.0\n`, { status: 200 });
     });
   const before = station(10, "BeforeBorder", 14.05, 0.05, 1.65); // km 3.7
-  const german = { abroad: [], germany: [{ fromKm: 10, toKm: 74.4 }], elsewhere: false };
+  const german = { abroad: [{ fromKm: 10, toKm: 74.4 }], germany: [{ fromKm: 10, toKm: 74.4 }] };
   const run = async (routing: RoutingProvider, over: Partial<TripRequest>) => {
     vi.resetModules(); // the bulletin is cached per process
     const fresh = await import("./run");
     return fresh.runPlan(
-      { fromPlaceId: "a", toPlaceId: "b", departure: new Date(), rangeKm: 90, arriveFull: false, car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 }, ...over },
+      { from: { placeId: "a" }, to: { placeId: "b" }, departure: new Date(), rangeKm: 90, arriveFull: false, car: { name: "Test", fuel: "petrol", tankL: 50, consumption: 7 }, ...over },
       routing, DEFAULT_SETTINGS, () => {},
     );
   };
@@ -222,21 +222,50 @@ describe("runPlan through Germany", () => {
     expect(await run(new FakeLive(60, german), {})).toMatchObject({ kind: "plans", germanyCheaper: true });
   });
 
-  it("refuses a trip that would run dry in Germany", async () => {
-    const all = { abroad: [], germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
-    stub([], 1.9);
-    expect(await run(new FakeLive(60, all), { rangeKm: 90 })).toMatchObject({ kind: "dry-in-germany", atKm: 40, reserveKm: 50 });
+  it("refuses a trip that would run dry abroad", async () => {
+    // A tank so small that even filling up at the border does not last to the end.
+    const r = await run((stub([before], 1.9), new FakeLive(60, german)), { rangeKm: 90, car: { name: "Test", fuel: "petrol", tankL: 7.5, consumption: 7 } });
+    expect(r).toMatchObject({ kind: "dry-abroad", reserveKm: 50 });
   });
 
   it("allows a trip within Germany the tank already covers, whatever the arrival wish", async () => {
-    const all = { abroad: [], germany: [{ fromKm: 0, toKm: 74.4 }], elsewhere: false };
+    const all = { abroad: [{ fromKm: 0, toKm: 74.4 }], germany: [{ fromKm: 0, toKm: 74.4 }] };
     stub([], 1.9);
     expect(await run(new FakeLive(60, all), { rangeKm: 200 })).toMatchObject({ kind: "no-stop" });
     expect(await run(new FakeLive(60, all), { rangeKm: 200, arriveFull: true })).toMatchObject({ kind: "no-stop", noFinalStation: true });
   });
 
-  it("refuses routes through any other country", async () => {
-    expect(await run(new FakeLive(60, { abroad: [], germany: [], elsewhere: true }), {})).toMatchObject({ kind: "outside-area" });
+});
+
+describe("runPlan through other countries", () => {
+  const stub = (stations: unknown[]) => vi.stubGlobal("fetch", async () => new Response(JSON.stringify(stations), { status: 200 }));
+  const through = (...abroad: RouteCountries["abroad"]) => new FakeLive(60, { abroad, germany: [] });
+  const s = [station(1, "S1", 14.65, 0.05, 1.6)]; // km 48.4
+
+  it("plans a trip that starts abroad", async () => {
+    stub(econtrol);
+    const r = await plan(through({ fromKm: 0, toKm: 30 }));
+    expect(r).toMatchObject({ kind: "plans", usualStopUnpriced: false, trip: { abroadKm: 30, germanyKm: 0 }, plans: [{ stops: [{ name: "CheapOff" }] }] });
+  });
+
+  it("claims no saving where stopping as usual has no known price", async () => {
+    stub(s);
+    const r = await plan(through({ fromKm: 50, toKm: 74.4 }), { rangeKm: 122 }); // the warning comes at km 52
+    expect(r).toMatchObject({ kind: "plans", baseline: null, usualStopUnpriced: true, plans: [{ saved: null, stops: [{ name: "S1" }] }] });
+  });
+
+  it("gives up when the range doesn't last until Austria, or the route never gets there", async () => {
+    stub(s);
+    expect(await plan(through({ fromKm: 0, toKm: 40 }), { rangeKm: 30 })).toMatchObject({ kind: "austria-out-of-reach", atKm: 40, arriveRangeKm: null });
+    expect(await plan(through({ fromKm: 0, toKm: 74.4 }), { rangeKm: 90 })).toMatchObject({ kind: "austria-out-of-reach", atKm: null, arriveRangeKm: 16 });
+    expect(await plan(through({ fromKm: 0, toKm: 74.4 }), { rangeKm: 200 })).toMatchObject({ kind: "no-stop" });
+  });
+
+  it("lets Google Maps start from the phone when its location is the start", async () => {
+    stub(econtrol);
+    const r = await plan(through(), { from: { placeId: "", position: points[0] } });
+    expect(r.kind === "plans" && new URL(r.plans[0].mapsUrl).searchParams.has("origin")).toBe(false);
+    expect(r.kind).toBe("plans");
   });
 });
 

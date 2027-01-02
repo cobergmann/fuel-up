@@ -4,7 +4,7 @@
  * places with a road factor; detours come from each station's distance off the line.
  * Numbers are plausible, not real: use them for UI and flow work, not to judge plan quality.
  */
-import { inAustria, inGermany, routeCountries } from "../countries";
+import { inAustria, routeCountries } from "../countries";
 import { cumulativeKm, haversineKm, interpolate, projectOntoPolyline, type LatLng } from "../geo";
 import type { Detour, DetourQuery, PlaceRef, PlacesProvider, Route, RoutingProvider, Suggestion } from "./types";
 
@@ -61,7 +61,6 @@ export class MockRouting implements RoutingProvider {
     const b = place(destination);
     const abroad = !inAustria(a, 0) || !inAustria(b, 0);
     const via = !abroad && viaRosenheim(a, b);
-    const beyondGermany = [a, b].some((p) => !inAustria(p) && !inGermany(p));
     const line = (p: LatLng, q: LatLng) => {
       const n = Math.max(2, Math.ceil(haversineKm(p, q)));
       return Array.from({ length: n + 1 }, (_, i) => interpolate(p, q, i / n));
@@ -79,7 +78,7 @@ export class MockRouting implements RoutingProvider {
       secondsAtKm: (km) => (Math.min(Math.max(km, 0), distanceKm) / AVG_KMH) * 3600,
       // Straight lines cut across borders that real roads do not, so countries count only where
       // the real route goes there.
-      countries: abroad || via ? { ...routeCountries(points, distanceKm), elsewhere: beyondGermany } : { abroad: [], germany: [], elsewhere: false },
+      countries: abroad || via ? routeCountries(points, distanceKm) : { abroad: [], germany: [] },
     };
   }
 
@@ -102,12 +101,10 @@ export class MockRouting implements RoutingProvider {
 export class MockPlaces implements PlacesProvider {
   readonly kind = "mock" as const;
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async suggest(input: string, _sessionToken = "", europe = false): Promise<Suggestion[]> {
+  async suggest(input: string): Promise<Suggestion[]> {
     const q = input.trim().toLowerCase();
     if (q.length < 2) return [];
-    return MOCK_PLACES.filter((p) => europe || inAustria(p) || inGermany(p))
-      .filter((p) => `${p.primary} ${p.secondary}`.toLowerCase().includes(q))
+    return MOCK_PLACES.filter((p) => `${p.primary} ${p.secondary}`.toLowerCase().includes(q))
       .slice(0, 5)
       .map(({ placeId, primary, secondary }) => ({ placeId, primary, secondary }));
   }

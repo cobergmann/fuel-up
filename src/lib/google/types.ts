@@ -42,6 +42,6 @@ export interface RoutingProvider {
 
 export interface PlacesProvider {
   readonly kind: "google" | "mock";
-  /** Places in Austria and Germany, or with `europe` also in the countries around them. */
-  suggest(input: string, sessionToken: string, europe?: boolean): Promise<Suggestion[]>;
+  /** Places in Austria and the countries around it. */
+  suggest(input: string, sessionToken: string): Promise<Suggestion[]>;
 }

@@ -11,7 +11,6 @@ describe("mock Google providers", () => {
 
   it("sends Salzburg to Innsbruck through Germany", async () => {
     const r = await new MockRouting().computeRoute({ placeId: "mock:salzburg-hbf" }, { placeId: "mock:innsbruck-hbf" }, new Date());
-    expect(r.countries.elsewhere).toBe(false);
     expect(r.countries.germany).toHaveLength(1);
   });
 
@@ -31,13 +30,10 @@ describe("mock Google providers", () => {
     expect(d.get("off")!.km).toBeGreaterThan(1);
   });
 
-  it("routes Zürich to Innsbruck through Switzerland, and offers Zürich only to the quick finder", async () => {
+  it("routes Zürich to Innsbruck through Switzerland", async () => {
     const r = await new MockRouting().computeRoute({ placeId: "mock:zuerich-hb" }, { placeId: "mock:innsbruck-hbf" }, new Date());
-    expect(r.countries.elsewhere).toBe(true);
     expect(r.countries.abroad[0].fromKm).toBe(0);
     expect(r.countries.abroad[0].toKm).toBeLessThan(r.distanceKm);
-    expect(await new MockPlaces().suggest("zürich")).toEqual([]);
-    expect(await new MockPlaces().suggest("zürich", "", true)).toHaveLength(1);
   });
 
   it("suggests places by text", async () => {
